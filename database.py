@@ -286,6 +286,51 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
     """Inicializa a tabela hqs caso ainda não exista e aplica migrações de schema (com cache para Turso Cloud)."""
     global _INITIALIZED_DBS
     
+    create_table_corpus_obras_sql = """
+    CREATE TABLE IF NOT EXISTS corpus_obras (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT UNIQUE NOT NULL,
+        titulo TEXT NOT NULL,
+        autor TEXT DEFAULT 'Não informado',
+        formato TEXT DEFAULT 'TXT',
+        arquivo_origem TEXT DEFAULT '',
+        caminho_texto_ancorado TEXT NOT NULL,
+        texto_ancorado_b64 TEXT DEFAULT '',
+        hash_sha256 TEXT UNIQUE NOT NULL,
+        total_paragrafos INTEGER DEFAULT 0,
+        total_secoes INTEGER DEFAULT 0,
+        tokens_estimados INTEGER DEFAULT 0,
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+    create_table_corpus_caches_sql = """
+    CREATE TABLE IF NOT EXISTS corpus_caches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nome_biblioteca TEXT NOT NULL,
+        obras_ids_json TEXT NOT NULL,
+        corpus_hash TEXT NOT NULL,
+        cache_name TEXT DEFAULT '',
+        modelo TEXT DEFAULT '',
+        total_tokens INTEGER DEFAULT 0,
+        expira_em TEXT DEFAULT '',
+        status TEXT DEFAULT 'inativo',
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+    create_table_guias_narrativos_sql = """
+    CREATE TABLE IF NOT EXISTS guias_narrativos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hq_id INTEGER,
+        obra_ficcao TEXT NOT NULL,
+        recorte_leitura TEXT DEFAULT '',
+        biblioteca_nome TEXT DEFAULT '',
+        lente_analise TEXT DEFAULT 'Geral',
+        modelo_usado TEXT DEFAULT '',
+        usou_cache INTEGER DEFAULT 0,
+        guia_json TEXT NOT NULL,
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
     if is_using_turso() and db_path == DB_DEFAULT_PATH:
         if "__turso__" in _INITIALIZED_DBS and not force:
             return
@@ -351,6 +396,9 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 (create_table_desejos_sql, []),
                 (create_table_prateleiras_sql, []),
                 (create_table_historico_sql, []),
+                (create_table_corpus_obras_sql, []),
+                (create_table_corpus_caches_sql, []),
+                (create_table_guias_narrativos_sql, []),
                 (seed_prateleiras_sql, [])
             ]
             colunas_turso = [
@@ -368,6 +416,7 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
             ]
             for col_nome, col_tipo in colunas_turso:
                 batch_stmts.append((f"ALTER TABLE hqs ADD COLUMN {col_nome} {col_tipo}", []))
+            batch_stmts.append(("ALTER TABLE corpus_obras ADD COLUMN texto_ancorado_b64 TEXT DEFAULT ''", []))
 
             executar_turso_batch(batch_stmts)
             _INITIALIZED_DBS.add("__turso__")
@@ -381,6 +430,9 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
             cursor.execute(create_table_desejos_sql)
             cursor.execute(create_table_prateleiras_sql)
             cursor.execute(create_table_historico_sql)
+            cursor.execute(create_table_corpus_obras_sql)
+            cursor.execute(create_table_corpus_caches_sql)
+            cursor.execute(create_table_guias_narrativos_sql)
             try:
                 cursor.execute(seed_prateleiras_sql)
             except Exception:
@@ -412,6 +464,10 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 cursor.execute("ALTER TABLE hqs ADD COLUMN resumo TEXT DEFAULT ''")
             if "link_edicao" not in columns:
                 cursor.execute("ALTER TABLE hqs ADD COLUMN link_edicao TEXT DEFAULT ''")
+            cursor.execute("PRAGMA table_info(corpus_obras)")
+            cn_cols = [row["name"] for row in cursor.fetchall()]
+            if "texto_ancorado_b64" not in cn_cols:
+                cursor.execute("ALTER TABLE corpus_obras ADD COLUMN texto_ancorado_b64 TEXT DEFAULT ''")
 
             conn.commit()
         finally:
@@ -2990,6 +3046,202 @@ def sincronizar_local_para_turso(
         conn_local.close()
 
 
+# =====================================================================
+# CURADOR NARRATIVO — CORPUS FILOSÓFICO, CACHES E GUIAS COMENTADOS
+# =====================================================================
+
+def _exec_cn_select(sql: str, params: Optional[List[Any]] = None, db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    params = params or []
+    if is_using_turso() and db_path == DB_DEFAULT_PATH:
+        res = executar_turso_query(sql, params)
+        return [dict(zip(res.columns, r)) for r in res.rows]
+    conn = get_sqlite_connection(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(params))
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
+def _exec_cn_write(sql: str, params: Optional[List[Any]] = None, db_path: str = DB_DEFAULT_PATH) -> Tuple[Optional[int], int]:
+    params = params or []
+    if is_using_turso() and db_path == DB_DEFAULT_PATH:
+        res = executar_turso_query(sql, params)
+        return res.last_insert_rowid, res.rows_affected
+    conn = get_sqlite_connection(db_path)
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(params))
+        conn.commit()
+        return cur.lastrowid, cur.rowcount
+    finally:
+        conn.close()
 
+
+def obter_corpus_obra_por_hash(hash_sha256: str, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict[str, Any]]:
+    rows = _exec_cn_select("SELECT * FROM corpus_obras WHERE hash_sha256 = ? LIMIT 1", [hash_sha256], db_path=db_path)
+    return rows[0] if rows else None
+
+
+def salvar_corpus_obra(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
+    existente = obter_corpus_obra_por_hash(dados["hash_sha256"], db_path=db_path)
+    if existente:
+        return int(existente["id"])
+    sql = """
+    INSERT INTO corpus_obras (
+        slug, titulo, autor, formato, arquivo_origem,
+        caminho_texto_ancorado, texto_ancorado_b64, hash_sha256,
+        total_paragrafos, total_secoes, tokens_estimados
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        dados["slug"],
+        dados["titulo"],
+        dados.get("autor", "Não informado"),
+        dados.get("formato", "TXT"),
+        dados.get("arquivo_origem", ""),
+        dados["caminho_texto_ancorado"],
+        dados.get("texto_ancorado_b64", ""),
+        dados["hash_sha256"],
+        int(dados.get("total_paragrafos", 0)),
+        int(dados.get("total_secoes", 0)),
+        int(dados.get("tokens_estimados", 0)),
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def listar_corpus_obras(db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    return _exec_cn_select("SELECT * FROM corpus_obras ORDER BY id DESC", [], db_path=db_path)
+
+
+def obter_corpus_obras_por_ids(obra_ids: List[int], db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    if not obra_ids:
+        return []
+    placeholders = ", ".join(["?"] * len(obra_ids))
+    return _exec_cn_select(
+        f"SELECT * FROM corpus_obras WHERE id IN ({placeholders}) ORDER BY id ASC",
+        [int(i) for i in obra_ids],
+        db_path=db_path,
+    )
+
+
+def deletar_corpus_obra(obra_id: int, remover_arquivo: bool = True, db_path: str = DB_DEFAULT_PATH) -> bool:
+    rows = _exec_cn_select("SELECT caminho_texto_ancorado FROM corpus_obras WHERE id = ?", [int(obra_id)], db_path=db_path)
+    if rows and remover_arquivo:
+        caminho = rows[0].get("caminho_texto_ancorado")
+        if caminho and os.path.exists(caminho):
+            try:
+                os.remove(caminho)
+            except OSError:
+                pass
+    _, affected = _exec_cn_write("DELETE FROM corpus_obras WHERE id = ?", [int(obra_id)], db_path=db_path)
+    return affected > 0
+
+
+def salvar_corpus_cache(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
+    sql = """
+    INSERT INTO corpus_caches (
+        nome_biblioteca, obras_ids_json, corpus_hash,
+        cache_name, modelo, total_tokens, expira_em, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        dados["nome_biblioteca"],
+        dados["obras_ids_json"],
+        dados["corpus_hash"],
+        dados.get("cache_name", ""),
+        dados.get("modelo", ""),
+        int(dados.get("total_tokens", 0)),
+        dados.get("expira_em", ""),
+        dados.get("status", "ativo"),
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def listar_corpus_caches(db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    return _exec_cn_select("SELECT * FROM corpus_caches ORDER BY id DESC", [], db_path=db_path)
+
+
+def obter_corpus_cache_por_id(cache_id: int, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict[str, Any]]:
+    rows = _exec_cn_select("SELECT * FROM corpus_caches WHERE id = ? LIMIT 1", [int(cache_id)], db_path=db_path)
+    return rows[0] if rows else None
+
+
+def atualizar_corpus_cache(
+    cache_id: int,
+    cache_name: Optional[str] = None,
+    modelo: Optional[str] = None,
+    total_tokens: Optional[int] = None,
+    expira_em: Optional[str] = None,
+    status: Optional[str] = None,
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    campos = []
+    params: List[Any] = []
+    if cache_name is not None:
+        campos.append("cache_name = ?")
+        params.append(cache_name)
+    if modelo is not None:
+        campos.append("modelo = ?")
+        params.append(modelo)
+    if total_tokens is not None:
+        campos.append("total_tokens = ?")
+        params.append(int(total_tokens))
+    if expira_em is not None:
+        campos.append("expira_em = ?")
+        params.append(expira_em)
+    if status is not None:
+        campos.append("status = ?")
+        params.append(status)
+    if not campos:
+        return False
+    params.append(int(cache_id))
+    _, affected = _exec_cn_write(
+        f"UPDATE corpus_caches SET {', '.join(campos)} WHERE id = ?",
+        params,
+        db_path=db_path,
+    )
+    return affected > 0
+
+
+def deletar_corpus_cache(cache_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:
+    _, affected = _exec_cn_write("DELETE FROM corpus_caches WHERE id = ?", [int(cache_id)], db_path=db_path)
+    return affected > 0
+
+
+def salvar_guia_narrativo(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
+    sql = """
+    INSERT INTO guias_narrativos (
+        hq_id, obra_ficcao, recorte_leitura, biblioteca_nome,
+        lente_analise, modelo_usado, usou_cache, guia_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        dados.get("hq_id"),
+        dados["obra_ficcao"],
+        dados.get("recorte_leitura", ""),
+        dados.get("biblioteca_nome", ""),
+        dados.get("lente_analise", "Geral"),
+        dados.get("modelo_usado", ""),
+        1 if dados.get("usou_cache") else 0,
+        dados["guia_json"],
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def listar_guias_narrativos(db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    return _exec_cn_select("SELECT * FROM guias_narrativos ORDER BY id DESC", [], db_path=db_path)
+
+
+def obter_guia_narrativo_por_id(guia_id: int, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict[str, Any]]:
+    rows = _exec_cn_select("SELECT * FROM guias_narrativos WHERE id = ? LIMIT 1", [int(guia_id)], db_path=db_path)
+    return rows[0] if rows else None
+
+
+def deletar_guia_narrativo(guia_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:
+    _, affected = _exec_cn_write("DELETE FROM guias_narrativos WHERE id = ?", [int(guia_id)], db_path=db_path)
+    return affected > 0

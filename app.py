@@ -28,6 +28,7 @@ if not getattr(gemini_service, "_CACHE_KEY_V3", False):
     importlib.reload(gemini_service)
 import auth
 import jev_engine
+import curador_narrativo_ui
 
 DEFAULT_NO_COVER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "No_Image_Available.jpg")
 _DEFAULT_NO_COVER_B64_CACHE: Optional[str] = None
@@ -2367,6 +2368,8 @@ with st.sidebar:
             navegar_para("crud_assistido")
         if st.button("🛒 Radar & Desejos", use_container_width=True, type="primary" if pag_atual == "radar_precos" else "secondary", help="Radar de Preços em Lojas & Lista de Desejos", key="nav_btn_radar_precos"):
             navegar_para("radar_precos")
+        if st.button("🏛️ Curador Narrativo", use_container_width=True, type="primary" if pag_atual == "curador_narrativo" else "secondary", help="Cruzamento de Clássicos Filosóficos (Context Cache 1M) com HQs", key="nav_btn_curador_narrativo"):
+            navegar_para("curador_narrativo")
 
     st.markdown("---")
     
@@ -6801,6 +6804,10 @@ if st.query_params.get("pagina") == "crud_assistido" or st.session_state.get("pa
 
 if st.query_params.get("pagina") == "radar_precos" or st.session_state.get("pagina_atual") == "radar_precos":
     renderizar_pagina_radar_precos()
+    st.stop()
+
+if st.query_params.get("pagina") == "curador_narrativo" or st.session_state.get("pagina_atual") == "curador_narrativo":
+    curador_narrativo_ui.renderizar_pagina_curador_narrativo(voltar_ao_catalogo, resolver_modelo)
     st.stop()
 
 

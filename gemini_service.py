@@ -11,7 +11,7 @@ import base64
 import time
 import urllib.parse
 import unicodedata
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 try:
     import requests
 except ImportError:
