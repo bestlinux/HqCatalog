@@ -3,11 +3,19 @@ Motor de Geração do Guia de Leitura Comentado e Diálogo Socrático
 para o Curador Narrativo (Gemini Context Caching + Structured Outputs).
 """
 
+import base64
+import io
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from google.genai import types
 from pydantic import BaseModel, Field
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 import cache_manager
 import citation_verifier
@@ -55,6 +63,190 @@ LENTES_ANALISE = [
     "Psicologia e Duplos do Personagem",
     "Estética, Mito e Tragédia",
 ]
+
+ESTILOS_ILUSTRACAO = [
+    "Graphic Novel / Chiaroscuro",
+    "Gravura Filosófica Clássica",
+    "Mangá Seinen / Nanquim",
+    "Aquarela Editorial Sombria",
+]
+
+MODELOS_IMAGEM_FALLBACK = [
+    "gemini-2.5-flash-image",
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3-pro-image",
+]
+
+_DIRECAO_ESTILO_MAP = {
+    "Graphic Novel / Chiaroscuro": (
+        "expressive European graphic novel art style, dramatic chiaroscuro lighting, "
+        "rich ink shadows, muted painterly palette with subtle ochre and crimson accents"
+    ),
+    "Gravura Filosófica Clássica": (
+        "19th-century philosophical copperplate etching and woodcut engraving style, "
+        "intricate cross-hatching, aged warm parchment tones, Gustave Doré inspired atmosphere"
+    ),
+    "Mangá Seinen / Nanquim": (
+        "high-detail seinen manga ink illustration, dramatic screentone contrast, "
+        "sharp brush strokes, atmospheric black and white with deep shadows"
+    ),
+    "Aquarela Editorial Sombria": (
+        "moody editorial ink-and-watercolor illustration, layered washes of indigo, sepia and charcoal, "
+        "poetic and symbolic composition"
+    ),
+}
+
+
+def _otimizar_imagem_paralelo_b64(
+    img_bytes: bytes,
+    mime_type: str = "image/png",
+    max_dim: int = 960,
+    quality: int = 82,
+) -> str:
+    """Redimensiona e comprime a ilustração gerada para JPEG leve em data URI base64."""
+    if not img_bytes:
+        return ""
+    if Image is not None:
+        try:
+            img = Image.open(io.BytesIO(img_bytes))
+            img = img.convert("RGB")
+            if max(img.size) > max_dim:
+                img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/jpeg;base64,{b64}"
+        except Exception:
+            pass
+    b64 = base64.b64encode(img_bytes).decode("ascii")
+    return f"data:{mime_type or 'image/png'};base64,{b64}"
+
+
+def gerar_ilustracao_paralelo(
+    obra_ficcao: str,
+    paralelo: Dict[str, Any],
+    estilo_visual: str = ESTILOS_ILUSTRACAO[0],
+    api_key: Optional[str] = None,
+    modelo_imagem: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Gera uma ilustração editorial simbólica para um paralelo específico do Guia Comentado
+    usando geração nativa de imagens do Gemini. Retorna data URI base64 ou None se falhar.
+    """
+    titulo = str(paralelo.get("titulo_paralelo") or "").strip()
+    conceito = str(paralelo.get("conceito_filosofico") or "").strip()
+    dilema = str(paralelo.get("dilema_na_ficcao") or "").strip()
+    obra_fonte = str(paralelo.get("obra_fonte") or "").strip()
+    reflexao = str(paralelo.get("pergunta_reflexao") or "").strip()
+
+    direcao_estilo = _DIRECAO_ESTILO_MAP.get(estilo_visual, _DIRECAO_ESTILO_MAP[ESTILOS_ILUSTRACAO[0]])
+
+    prompt_img = (
+        f"Create a single evocative editorial illustration in a 16:9 widescreen composition "
+        f"representing the philosophical parallel '{titulo}' (concept: {conceito}).\n"
+        f"Context from the fiction '{obra_ficcao}': {dilema[:320]}\n"
+        f"Dialogue with classic work: {obra_fonte}.\n"
+        f"Reflective mood: {reflexao[:200]}\n"
+        f"Visual style: {direcao_estilo}.\n"
+        f"STRICT RULES: Pure visual storytelling with symbolic imagery and strong composition. "
+        f"NO text, NO letters, NO words, NO speech bubbles, NO captions, NO watermarks, NO logos."
+    )
+
+    client = gemini_service.get_gemini_client(api_key=api_key)
+    modelos_tentar: List[str] = []
+    if modelo_imagem:
+        modelos_tentar.append(modelo_imagem)
+    for m in MODELOS_IMAGEM_FALLBACK:
+        if m not in modelos_tentar:
+            modelos_tentar.append(m)
+
+    for mod in modelos_tentar:
+        try:
+            resp = client.models.generate_content(
+                model=mod,
+                contents=prompt_img,
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                ),
+            )
+            candidates = getattr(resp, "candidates", None) or []
+            if not candidates:
+                continue
+            content = getattr(candidates[0], "content", None)
+            parts = getattr(content, "parts", None) or []
+            for part in parts:
+                inline = getattr(part, "inline_data", None)
+                if inline and getattr(inline, "data", None):
+                    raw_data = inline.data
+                    if isinstance(raw_data, str):
+                        img_bytes = base64.b64decode(raw_data)
+                    else:
+                        img_bytes = bytes(raw_data)
+                    mime = getattr(inline, "mime_type", "image/png") or "image/png"
+                    data_uri = _otimizar_imagem_paralelo_b64(img_bytes, mime_type=mime)
+                    if data_uri:
+                        return data_uri
+        except Exception as ex:
+            print(f"[Aviso Curador Narrativo Imagem mod={mod} paralelo='{titulo}']: {ex}")
+            continue
+
+    return None
+
+
+def gerar_ilustracoes_guia(
+    guia: Dict[str, Any],
+    estilo_visual: str = ESTILOS_ILUSTRACAO[0],
+    api_key: Optional[str] = None,
+    progresso_callback: Optional[Callable[[int, int, str], None]] = None,
+    max_workers: int = 3,
+) -> Dict[str, Any]:
+    """
+    Gera ilustrações em paralelo para cada seção (paralelo) do guia que ainda não possua imagem.
+    Modifica e retorna o dicionário do guia com `imagem_b64` e `imagem_legenda` preenchidos.
+    """
+    paralelos = guia.get("paralelos") or []
+    obra_ficcao = str(guia.get("obra_ficcao") or "").strip()
+    pendentes = [
+        (idx, p)
+        for idx, p in enumerate(paralelos)
+        if not (p.get("imagem_b64") or "").strip()
+    ]
+    total = len(pendentes)
+    if total == 0:
+        return guia
+
+    concluidos = 0
+    with ThreadPoolExecutor(max_workers=min(max_workers, total)) as pool:
+        futuros = {
+            pool.submit(
+                gerar_ilustracao_paralelo,
+                obra_ficcao=obra_ficcao,
+                paralelo=p,
+                estilo_visual=estilo_visual,
+                api_key=api_key,
+            ): (idx, p)
+            for idx, p in pendentes
+        }
+        for fut in as_completed(futuros):
+            idx, p = futuros[fut]
+            titulo = str(p.get("titulo_paralelo") or f"Paralelo {idx + 1}")
+            try:
+                img_uri = fut.result()
+                if img_uri:
+                    p["imagem_b64"] = img_uri
+                    p["imagem_estilo"] = estilo_visual
+                    p["imagem_legenda"] = f"{titulo} — {p.get('conceito_filosofico', '')}".strip(" —")
+            except Exception as ex:
+                print(f"[Aviso Curador Narrativo lote imagem paralelo={idx}]: {ex}")
+            concluidos += 1
+            if progresso_callback:
+                try:
+                    progresso_callback(concluidos, total, titulo)
+                except Exception:
+                    pass
+
+    return guia
 
 
 def _construir_prompt_guia(
@@ -104,6 +296,9 @@ def gerar_guia_leitura_comentado(
     modelo_override: Optional[str] = None,
     api_key: Optional[str] = None,
     db_path: str = database.DB_DEFAULT_PATH,
+    gerar_imagens: bool = False,
+    estilo_imagem: str = ESTILOS_ILUSTRACAO[0],
+    progresso_imagens_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """
     Executa a geração do Guia de Leitura Comentado ancorado no Context Cache (ou modo direto
@@ -183,6 +378,14 @@ def gerar_guia_leitura_comentado(
     caminhos = [corpus_loader.garantir_arquivo_ancorado_local(o) for o in obras]
     caminhos = [c for c in caminhos if c]
     guia_verificado = citation_verifier.verificar_guia_completo(guia_dict, caminhos)
+
+    if gerar_imagens:
+        guia_verificado = gerar_ilustracoes_guia(
+            guia_verificado,
+            estilo_visual=estilo_imagem,
+            api_key=api_key,
+            progresso_callback=progresso_imagens_callback,
+        )
 
     guia_id = database.salvar_guia_narrativo(
         {

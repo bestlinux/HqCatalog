@@ -9,6 +9,7 @@ Abas:
   4. Diálogo Socrático Ancorado no Cache
 """
 
+import base64
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional
@@ -19,6 +20,17 @@ import cache_manager
 import corpus_loader
 import database
 import narrative_curator
+
+
+def _decodificar_imagem_b64(data_uri: str) -> Optional[bytes]:
+    """Extrai bytes de uma string data URI base64 (ex: data:image/jpeg;base64,...)."""
+    if not data_uri or not isinstance(data_uri, str):
+        return None
+    try:
+        payload = data_uri.split(",", 1)[1] if "," in data_uri else data_uri
+        return base64.b64decode(payload)
+    except Exception:
+        return None
 
 
 def _destacar_citacao_no_paragrafo(paragrafo: str, citacao: str) -> str:
@@ -49,8 +61,10 @@ def _renderizar_visualizador_guia(
     guia: Dict[str, Any],
     hq_id_vinculada: Optional[int] = None,
     key_prefix: str = "vis",
+    guia_id: Optional[int] = None,
 ) -> None:
-    """Renderiza um Guia de Leitura Comentado completo com Inspetor de Citações."""
+    """Renderiza um Guia de Leitura Comentado completo com Inspetor de Citações e ilustrações."""
+    guia_id_efetivo = guia_id if guia_id is not None else guia.get("id_salvo")
     st.markdown(f"### 📖 Guia Comentado: **{guia.get('obra_ficcao', '')}**")
     if guia.get("recorte_leitura"):
         st.caption(f"Recorte analisado: **{guia['recorte_leitura']}**")
@@ -160,6 +174,43 @@ def _renderizar_visualizador_guia(
 
             if p.get("pergunta_reflexao"):
                 st.caption(f"💭 **Para refletir na leitura:** *{p['pergunta_reflexao']}*")
+
+            img_bytes = _decodificar_imagem_b64(p.get("imagem_b64") or "")
+            if img_bytes:
+                legenda = p.get("imagem_legenda") or f"{p.get('titulo_paralelo', '')} — {p.get('conceito_filosofico', '')}".strip(" —")
+                st.image(img_bytes, caption=legenda, use_container_width=True)
+            else:
+                if st.button(
+                    "🎨 Gerar ilustração deste paralelo",
+                    key=f"{key_prefix}_gen_img_{idx}",
+                    help="Gera uma ilustração editorial simbólica via Gemini para este paralelo.",
+                ):
+                    with st.spinner(f"Ilustrando paralelo {idx}: {p.get('titulo_paralelo', '')}..."):
+                        estilo_usar = st.session_state.get("cn_estilo_img") or narrative_curator.ESTILOS_ILUSTRACAO[0]
+                        img_uri = narrative_curator.gerar_ilustracao_paralelo(
+                            obra_ficcao=guia.get("obra_ficcao", ""),
+                            paralelo=p,
+                            estilo_visual=estilo_usar,
+                        )
+                    if img_uri:
+                        p["imagem_b64"] = img_uri
+                        p["imagem_estilo"] = estilo_usar
+                        p["imagem_legenda"] = f"{p.get('titulo_paralelo', '')} — {p.get('conceito_filosofico', '')}".strip(" —")
+                        st.session_state["cn_guia_atual"] = guia
+                        preview_atual = st.session_state.get("cn_guia_gerado_preview")
+                        if isinstance(preview_atual, dict) and (
+                            preview_atual is guia
+                            or (guia_id_efetivo and preview_atual.get("id_salvo") == guia_id_efetivo)
+                        ):
+                            st.session_state["cn_guia_gerado_preview"] = guia
+                        if guia_id_efetivo:
+                            database.atualizar_guia_narrativo_json(
+                                int(guia_id_efetivo),
+                                json.dumps(guia, ensure_ascii=False),
+                            )
+                        st.rerun()
+                    else:
+                        st.warning("Não foi possível gerar a ilustração no momento. Tente novamente.")
 
     # Glossário e Trilha
     col_g, col_t = st.columns(2)
@@ -467,11 +518,16 @@ def renderizar_pagina_curador_narrativo(
                     key="cn_obra_livre",
                 )
 
+            selecao_atual = (modo_origem, hq_id_sel)
+            if st.session_state.get("cn_ultima_selecao_hq") != selecao_atual:
+                st.session_state["cn_ultima_selecao_hq"] = selecao_atual
+                st.session_state["cn_recorte_input"] = recorte_val
+                st.session_state["cn_contexto_extra"] = contexto_hq_val
+
             c_g1, c_g2 = st.columns(2)
             with c_g1:
                 recorte_input = st.text_input(
                     "Arco / Volume / Capítulo em foco (opcional):",
-                    value=recorte_val,
                     placeholder="Ex: Arco da Era de Ouro, Vol. 1 a 3, A Nevasca...",
                     key="cn_recorte_input",
                 )
@@ -490,11 +546,26 @@ def renderizar_pagina_curador_narrativo(
                     key="cn_lente_sel",
                 )
             with c_g4:
-                qtd_par = st.slider("Nº de Paralelos:", min_value=3, max_value=8, value=5, key="cn_qtd_par")
+                qtd_par = st.slider("Nº de Paralelos:", min_value=3, max_value=8, value=3, key="cn_qtd_par")
+
+            c_img1, c_img2 = st.columns([2, 2])
+            with c_img1:
+                gerar_imagens_chk = st.checkbox(
+                    "🎨 Gerar ilustração conceitual para cada paralelo",
+                    value=False,
+                    key="cn_gerar_imagens",
+                    help="Cria uma ilustração editorial exclusiva abaixo de 'Para refletir na leitura' em cada paralelo do guia.",
+                )
+            with c_img2:
+                estilo_img_sel = st.selectbox(
+                    "Estilo visual das ilustrações:",
+                    options=narrative_curator.ESTILOS_ILUSTRACAO,
+                    disabled=not gerar_imagens_chk,
+                    key="cn_estilo_img",
+                )
 
             contexto_extra = st.text_area(
                 "📝 Notas ou dilemas específicos que chamaram sua atenção (opcional):",
-                value=contexto_hq_val,
                 height=90,
                 placeholder="Ex: Fiquei intrigado com a relação entre Griffith e Guts diante do destino e da ambição...",
                 key="cn_contexto_extra",
@@ -505,7 +576,21 @@ def renderizar_pagina_curador_narrativo(
                     st.warning("Informe ou selecione uma obra de ficção.")
                 else:
                     try:
-                        with st.spinner("Mapeando paralelos estruturais e verificando citações no texto-fonte..."):
+                        prog_slot = st.empty()
+
+                        def _atualizar_prog_img(concluidos: int, total: int, titulo_p: str) -> None:
+                            pct = min(1.0, concluidos / max(1, total))
+                            prog_slot.progress(
+                                pct,
+                                text=f"🎨 Ilustrando paralelos ({concluidos}/{total}): {titulo_p}",
+                            )
+
+                        msg_spinner = (
+                            "Mapeando paralelos estruturais, verificando citações e ilustrando cada seção..."
+                            if gerar_imagens_chk
+                            else "Mapeando paralelos estruturais e verificando citações no texto-fonte..."
+                        )
+                        with st.spinner(msg_spinner):
                             guia_gerado = narrative_curator.gerar_guia_leitura_comentado(
                                 cache_id=bib_sel_id,
                                 obra_ficcao=obra_ficcao_val.strip(),
@@ -515,15 +600,30 @@ def renderizar_pagina_curador_narrativo(
                                 limite_spoiler=limite_spoiler.strip(),
                                 qtd_paralelos=int(qtd_par),
                                 hq_id=hq_id_sel,
+                                gerar_imagens=bool(gerar_imagens_chk),
+                                estilo_imagem=estilo_img_sel,
+                                progresso_imagens_callback=_atualizar_prog_img if gerar_imagens_chk else None,
                             )
+                        prog_slot.empty()
+                        st.session_state["cn_guia_gerado_preview"] = guia_gerado
+                        st.session_state["cn_guia_gerado_hq_id"] = hq_id_sel
                         st.session_state["cn_guia_atual"] = guia_gerado
                         st.session_state["cn_guia_hq_id"] = hq_id_sel
                         st.session_state["cn_chat_cache_id"] = bib_sel_id
                         st.session_state["cn_chat_historico"] = []
                         st.success("✅ Guia gerado e citações verificadas! Confira abaixo ou na aba **3. Guia & Histórico**.")
-                        _renderizar_visualizador_guia(guia_gerado, hq_id_vinculada=hq_id_sel, key_prefix="gen_preview")
                     except Exception as ex:
                         st.error(f"Erro ao gerar guia: {ex}")
+
+            guia_preview = st.session_state.get("cn_guia_gerado_preview")
+            if guia_preview:
+                st.markdown("---")
+                _renderizar_visualizador_guia(
+                    guia_preview,
+                    hq_id_vinculada=st.session_state.get("cn_guia_gerado_hq_id"),
+                    key_prefix="gen_preview",
+                    guia_id=guia_preview.get("id_salvo"),
+                )
 
     # =================================================================
     # ABA 3: VISUALIZADOR DO GUIA & HISTÓRICO SALVO
@@ -561,6 +661,7 @@ def renderizar_pagina_curador_narrativo(
                         guia_data,
                         hq_id_vinculada=guia_row.get("hq_id"),
                         key_prefix=f"hist_{sel_hist_id}",
+                        guia_id=sel_hist_id,
                     )
             elif st.session_state.get("cn_guia_atual"):
                 _renderizar_visualizador_guia(

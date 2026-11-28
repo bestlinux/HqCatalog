@@ -2940,6 +2940,9 @@ def sincronizar_local_para_turso(
         "prateleiras": 0,
         "lista_desejos": 0,
         "historico_destaques": 0,
+        "corpus_obras": 0,
+        "corpus_caches": 0,
+        "guias_narrativos": 0,
         "backup_turso_path": backup_turso_path,
         "tempo_segundos": 0.0
     }
@@ -2953,7 +2956,10 @@ def sincronizar_local_para_turso(
             ("DELETE FROM hqs", []),
             ("DELETE FROM prateleiras", []),
             ("DELETE FROM lista_desejos", []),
-            ("DELETE FROM historico_destaques", [])
+            ("DELETE FROM historico_destaques", []),
+            ("DELETE FROM corpus_obras", []),
+            ("DELETE FROM corpus_caches", []),
+            ("DELETE FROM guias_narrativos", []),
         ]
         executar_turso_batch(limpar_stmts, ignorar_flag_local=True)
 
@@ -3039,6 +3045,58 @@ def sincronizar_local_para_turso(
                 progresso_callback(hqs_enviadas, total_hqs)
 
         totais["hqs"] = hqs_enviadas
+
+        # 8. Curador Narrativo (corpus_obras, corpus_caches, guias_narrativos)
+        tabelas_cn = [
+            (
+                "corpus_obras",
+                [
+                    "id", "slug", "titulo", "autor", "formato", "arquivo_origem",
+                    "caminho_texto_ancorado", "texto_ancorado_b64", "hash_sha256",
+                    "total_paragrafos", "total_secoes", "tokens_estimados", "criado_em",
+                ],
+            ),
+            (
+                "corpus_caches",
+                [
+                    "id", "nome_biblioteca", "obras_ids_json", "corpus_hash",
+                    "cache_name", "modelo", "total_tokens", "expira_em", "status", "criado_em",
+                ],
+            ),
+            (
+                "guias_narrativos",
+                [
+                    "id", "hq_id", "obra_ficcao", "recorte_leitura", "biblioteca_nome",
+                    "lente_analise", "modelo_usado", "usou_cache", "guia_json", "criado_em",
+                ],
+            ),
+        ]
+        for nome_tbl, cols_tbl in tabelas_cn:
+            cur_local.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+                (nome_tbl,),
+            )
+            if not cur_local.fetchone():
+                continue
+            cur_local.execute(f"SELECT * FROM {nome_tbl} ORDER BY id ASC")
+            rows_tbl = cur_local.fetchall()
+            ph_tbl = ", ".join(["?"] * len(cols_tbl))
+            sql_ins_tbl = f"INSERT INTO {nome_tbl} ({', '.join(cols_tbl)}) VALUES ({ph_tbl})"
+            stmts_tbl = []
+            bytes_tbl = 0
+            for r in rows_tbl:
+                vals = [r[col] if col in r.keys() else None for col in cols_tbl]
+                peso_r = sum(len(str(v)) for v in vals if v is not None)
+                if stmts_tbl and (bytes_tbl + peso_r > 1_500_000):
+                    executar_turso_batch(stmts_tbl, ignorar_flag_local=True)
+                    stmts_tbl = []
+                    bytes_tbl = 0
+                stmts_tbl.append((sql_ins_tbl, vals))
+                bytes_tbl += peso_r
+            if stmts_tbl:
+                executar_turso_batch(stmts_tbl, ignorar_flag_local=True)
+            totais[nome_tbl] = len(rows_tbl)
+
         totais["tempo_segundos"] = round(time.time() - inicio_t, 2)
         return totais
 
@@ -3240,6 +3298,15 @@ def listar_guias_narrativos(db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, An
 def obter_guia_narrativo_por_id(guia_id: int, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict[str, Any]]:
     rows = _exec_cn_select("SELECT * FROM guias_narrativos WHERE id = ? LIMIT 1", [int(guia_id)], db_path=db_path)
     return rows[0] if rows else None
+
+
+def atualizar_guia_narrativo_json(guia_id: int, guia_json: str, db_path: str = DB_DEFAULT_PATH) -> bool:
+    _, affected = _exec_cn_write(
+        "UPDATE guias_narrativos SET guia_json = ? WHERE id = ?",
+        [guia_json, int(guia_id)],
+        db_path=db_path,
+    )
+    return affected > 0
 
 
 def deletar_guia_narrativo(guia_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:

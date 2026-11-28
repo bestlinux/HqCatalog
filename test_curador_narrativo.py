@@ -225,7 +225,42 @@ class TestCuradorNarrativo(unittest.TestCase):
             db_path=self.db_path,
         )
         self.assertIsNotNone(database.obter_guia_narrativo_por_id(gid, db_path=self.db_path))
+        atualizado = database.atualizar_guia_narrativo_json(
+            gid,
+            json.dumps({"obra_ficcao": "O Eternauta", "paralelos": [{"titulo_paralelo": "P1", "imagem_b64": "data:image/jpeg;base64,AAA"}]}),
+            db_path=self.db_path,
+        )
+        self.assertTrue(atualizado)
+        guia_lido = database.obter_guia_narrativo_por_id(gid, db_path=self.db_path)
+        self.assertIn("data:image/jpeg;base64,AAA", guia_lido["guia_json"])
         self.assertTrue(database.deletar_guia_narrativo(gid, db_path=self.db_path))
+
+    def test_otimizar_e_gerar_ilustracoes_guia(self):
+        import io
+        from unittest.mock import patch
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (1400, 800), color=(30, 40, 60)).save(buf, format="PNG")
+        data_uri = narrative_curator._otimizar_imagem_paralelo_b64(buf.getvalue(), max_dim=960)
+        self.assertTrue(data_uri.startswith("data:image/jpeg;base64,"))
+
+        guia = {
+            "obra_ficcao": "Berserk",
+            "paralelos": [
+                {"titulo_paralelo": "A Queda", "conceito_filosofico": "Ressentimento"},
+                {"titulo_paralelo": "O Abismo", "conceito_filosofico": "Niilismo", "imagem_b64": data_uri},
+            ],
+        }
+        chamadas = []
+        with patch.object(narrative_curator, "gerar_ilustracao_paralelo", return_value=data_uri) as mock_gen:
+            res = narrative_curator.gerar_ilustracoes_guia(
+                guia,
+                progresso_callback=lambda c, t, tit: chamadas.append((c, t, tit)),
+            )
+            self.assertEqual(mock_gen.call_count, 1)  # Apenas o paralelo sem imagem
+        self.assertEqual(res["paralelos"][0]["imagem_b64"], data_uri)
+        self.assertEqual(chamadas, [(1, 1, "A Queda")])
 
 
 if __name__ == "__main__":

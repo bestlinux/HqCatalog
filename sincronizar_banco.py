@@ -71,6 +71,9 @@ def executar_upload():
         print(f" * Prateleiras enviadas:         {resultado['prateleiras']:,}")
         print(f" * Itens na lista de desejos:    {resultado['lista_desejos']:,}")
         print(f" * Histórico de destaques:       {resultado['historico_destaques']:,}")
+        print(f" * Obras do Curador Narrativo:   {resultado.get('corpus_obras', 0):,}")
+        print(f" * Caches do Curador Narrativo:  {resultado.get('corpus_caches', 0):,}")
+        print(f" * Guias Narrativos salvos:      {resultado.get('guias_narrativos', 0):,}")
         print(f" * Tempo total:                  {resultado['tempo_segundos']:.2f} segundos")
         if resultado.get("backup_turso_path"):
             print(f" * Backup prévio da nuvem salvo: {resultado['backup_turso_path']}")
