@@ -53,51 +53,50 @@ def fazer_logout() -> None:
 
 
 def render_login_screen() -> None:
-    """Renderiza uma tela de login limpa, responsiva e centralizada."""
-    _, col_center, _ = st.columns([1, 2, 1])
+    """Renderiza uma tela de login editorial, limpa e centralizada."""
+    _, col_center, _ = st.columns([1.2, 1.8, 1.2])
 
     with col_center:
         st.markdown("<br><br>", unsafe_allow_html=True)
-        st.markdown(
-            """
-            <div style="text-align: center; margin-bottom: 20px;">
-                <h1>🔐 Acesso Restrito</h1>
-                <p style="color: #888; font-size: 1.1rem;">
-                    Identifique-se para acessar o <strong>Catalogador de HQs</strong>.
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        with st.form("form_login_app", clear_on_submit=False):
-            usuario_input = st.text_input(
-                "👤 Usuário:",
-                placeholder="Ex: admin",
-                value=""
-            )
-            senha_input = st.text_input(
-                "🔑 Senha:",
-                type="password",
-                placeholder="Digite sua senha"
+        with st.container(border=True):
+            st.markdown(
+                """
+                <div class="hq-login-header">
+                    <div class="hq-login-brand">HqCatalog</div>
+                    <p class="hq-login-sub">Entre para acessar seu acervo de quadrinhos.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
 
-            btn_login = st.form_submit_button("🚀 Entrar no Sistema", type="primary", use_container_width=True)
+            with st.form("form_login_app", clear_on_submit=False, border=False):
+                usuario_input = st.text_input(
+                    "Usuário",
+                    placeholder="Ex: admin",
+                    value="",
+                )
+                senha_input = st.text_input(
+                    "Senha",
+                    type="password",
+                    placeholder="Digite sua senha",
+                )
 
-            if btn_login:
-                if not usuario_input.strip() or not senha_input:
-                    st.warning("⚠️ Por favor, preencha o usuário e a senha.")
-                elif verificar_credenciais(usuario_input, senha_input):
-                    st.session_state["authenticated"] = True
-                    st.session_state["logged_user"] = usuario_input.strip()
-                    st.session_state["pagina_atual"] = "principal"
-                    st.session_state["cache_duplicatas"] = None
-                    if "pagina" in st.query_params:
-                        del st.query_params["pagina"]
-                    st.success("✅ Login realizado com sucesso! Carregando acervo...")
-                    st.rerun()
-                else:
-                    st.error("❌ Usuário ou senha incorretos.")
+                st.markdown("")
+                btn_login = st.form_submit_button("Entrar", type="primary", use_container_width=True)
+
+                if btn_login:
+                    if not usuario_input.strip() or not senha_input:
+                        st.warning("Preencha o usuário e a senha.")
+                    elif verificar_credenciais(usuario_input, senha_input):
+                        st.session_state["authenticated"] = True
+                        st.session_state["logged_user"] = usuario_input.strip()
+                        st.session_state["pagina_atual"] = "principal"
+                        st.session_state["cache_duplicatas"] = None
+                        if "pagina" in st.query_params:
+                            del st.query_params["pagina"]
+                        st.rerun()
+                    else:
+                        st.error("Usuário ou senha incorretos.")
 
 def verificar_autenticacao() -> bool:
     """

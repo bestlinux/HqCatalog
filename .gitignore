@@ -6,3 +6,6 @@ deploy.zip
 scratch/
 
 corpus_cache_textos/
+
+firebase-key*.json
+*-firebase-adminsdk-*.json

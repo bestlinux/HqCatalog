@@ -29,6 +29,10 @@ if not getattr(gemini_service, "_CACHE_KEY_V3", False):
 import auth
 import jev_engine
 import curador_narrativo_ui
+import personagens_ui
+import storage_service
+import gemini_usage_tracker
+import ui_theme
 
 DEFAULT_NO_COVER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "No_Image_Available.jpg")
 _DEFAULT_NO_COVER_B64_CACHE: Optional[str] = None
@@ -94,11 +98,14 @@ def obter_imagem_capa(capa_val: Any) -> Any:
 
 # Configuração da página do Streamlit
 st.set_page_config(
-    page_title="Catalogador de HQs | IA Vision",
+    page_title="HqCatalog | Acervo Inteligente",
     page_icon="📚",
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Aplica o tema Escuro Editorial em todas as telas (incluindo login)
+ui_theme.aplicar_tema_editorial()
 
 # -------------------------------------------------------------
 # SEGURANÇA: VERIFICAÇÃO DE LOGIN
@@ -874,7 +881,9 @@ Retorne ESTRITAMENTE um JSON com as chaves: "roteiro", "ilustrador", "valor", "r
                             except Exception:
                                 pass
                         campos_update.append("capa = ?")
-                        valores_update.append(capa_salvar)
+                        valores_update.append(
+                            storage_service.garantir_url_imagem(capa_salvar, pasta="capas", prefixo_nome=f"hq_{val_id}")
+                        )
                     if link_final and link_final.startswith("http"):
                         campos_update.append("link_edicao = ?")
                         valores_update.append(link_final)
@@ -1364,7 +1373,9 @@ Retorne ESTRITAMENTE um JSON com as chaves: "roteiro", "ilustrador", "valor", "r
                         valores_update.append(val_final)
                     if capa_salvar:
                         campos_update.append("capa = ?")
-                        valores_update.append(capa_salvar)
+                        valores_update.append(
+                            storage_service.garantir_url_imagem(capa_salvar, pasta="capas", prefixo_nome=f"hq_{val_id}")
+                        )
                     if link_final and link_final.startswith("http"):
                         campos_update.append("link_edicao = ?")
                         valores_update.append(link_final)
@@ -2308,119 +2319,233 @@ def dialog_adicionar_desejo_manual():
 # BARRA LATERAL (SIDEBAR)
 # -------------------------------------------------------------
 with st.sidebar:
-    st.title("⚙️ Configurações & Status")
-    
-    # Status da Sessão / Usuário Logado
+    # Cabeçalho de marca editorial + sessão
     usuario_logado = st.session_state.get("logged_user", "admin")
-    col_user, col_logout = st.columns([3, 2])
-    with col_user:
-        st.caption(f"👤 Usuário: **{usuario_logado}**")
+    col_brand, col_logout = st.columns([3.2, 1.3], vertical_alignment="center")
+    with col_brand:
+        st.markdown(
+            f"""
+            <div class="hq-brand-wrap">
+                <div class="hq-brand-title">HqCatalog</div>
+                <div class="hq-brand-sub">Acervo de {usuario_logado}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     with col_logout:
-        if st.button("🚪 Sair", key="btn_logout_top", use_container_width=True):
+        if st.button("Sair", key="btn_logout_top", use_container_width=True, help="Encerrar sessão"):
             auth.fazer_logout()
-    
-    st.markdown("---")
 
-    # 🚀 Hub de IA e Navegação Rápida
-    st.markdown("#### 🚀 Hub de IA & Navegação")
     pag_atual = st.session_state.get("pagina_atual", "principal")
 
     def navegar_para(nome_pagina: str):
         st.session_state["pagina_atual"] = nome_pagina
         if nome_pagina == "auditoria_duplicatas":
             st.session_state["cache_duplicatas"] = None
+        if nome_pagina == "personagens":
+            st.session_state["pers_ficha_ativa"] = None
+            st.session_state["pers_extraidos_por_hq"] = {}
+            st.session_state["pers_crud_ativo_id"] = None
         if nome_pagina == "principal" and "pagina" in st.query_params:
             del st.query_params["pagina"]
         elif nome_pagina != "principal":
             st.query_params["pagina"] = nome_pagina
         st.rerun()
 
-    c_nav1, c_nav2 = st.columns(2)
-    with c_nav1:
-        if st.button("📚 Catálogo", use_container_width=True, type="primary" if pag_atual == "principal" else "secondary", key="nav_btn_cat"):
-            navegar_para("principal")
-        if st.button("🔍 Duplicatas", use_container_width=True, type="primary" if pag_atual == "auditoria_duplicatas" else "secondary", help="Auditoria e Limpeza de Duplicatas no Acervo", key="nav_btn_dups"):
-            navegar_para("auditoria_duplicatas")
-        if st.button("🧭 Ordem Leitura", use_container_width=True, type="primary" if pag_atual == "ordem_leitura" else "secondary", help="Guia de Ordem de Leitura e Cronologia de Sagas", key="nav_btn_ordem"):
-            navegar_para("ordem_leitura")
-        if st.button("🎙️ Storyteller", use_container_width=True, type="primary" if pag_atual == "storyteller" else "secondary", help="Aquecimento de Leitura e Narração por IA", key="nav_btn_story"):
-            navegar_para("storyteller")
-        if st.button("📦 Importação Lote", use_container_width=True, type="primary" if pag_atual == "importacao_lote" else "secondary", help="Importar coleções inteiras com curadoria da IA", key="nav_btn_lote"):
-            navegar_para("importacao_lote")
-        if st.button("📸 Foto Prateleira", use_container_width=True, type="primary" if pag_atual == "captura_prateleira" else "secondary", help="Captura da Foto da Prateleira e Identificação via IA", key="nav_btn_captura_prat"):
-            navegar_para("captura_prateleira")
-        if st.button("💬 Curador Virtual", use_container_width=True, type="primary" if pag_atual == "curador_virtual" else "secondary", help="Curador Virtual: Assistente & Recomendações da Coleção", key="nav_btn_curador"):
-            navegar_para("curador_virtual")
-        if st.button("➕ Cadastro Manual", use_container_width=True, type="primary" if pag_atual == "cadastro_manual" else "secondary", help="Cadastrar nova HQ informando o Link Manual do Guia dos Quadrinhos", key="nav_btn_cadastro_manual"):
-            navegar_para("cadastro_manual")
-    with c_nav2:
-        if st.button("📖 Em Leitura", use_container_width=True, type="primary" if pag_atual == "em_leitura" else "secondary", key="nav_btn_lendo"):
-            navegar_para("em_leitura")
-        if st.button("📄 Importar Arquivo", use_container_width=True, type="primary" if pag_atual == "importacao_arquivo" else "secondary", help="Importação de HQs a partir de arquivo texto (.txt)", key="nav_btn_import_txt"):
-            navegar_para("importacao_arquivo")
-        if st.button("🔍 Detetive DNA", use_container_width=True, type="primary" if pag_atual == "dna_colecao" else "secondary", help="Diagnóstico do DNA da Coleção e Gaps Faltantes", key="nav_btn_dna"):
-            navegar_para("dna_colecao")
-        if st.button("🧠 Quiz Acervo", use_container_width=True, type="primary" if pag_atual == "quiz_acervo" else "secondary", help="Trivia & Quiz do seu Próprio Acervo", key="nav_btn_quiz"):
-            navegar_para("quiz_acervo")
-        if st.button("🔗 Atualização Manual", use_container_width=True, type="primary" if pag_atual == "atualizacao_manual" else "secondary", help="Selecionar HQ por ID e processar dados via Link Manual", key="nav_btn_atualizacao_manual"):
-            navegar_para("atualizacao_manual")
-        if st.button("🛠️ CRUD Assistido", use_container_width=True, type="primary" if pag_atual == "crud_assistido" else "secondary", help="Operações de CRUD assistidas por IA", key="nav_btn_crud_ass"):
-            navegar_para("crud_assistido")
-        if st.button("🛒 Radar & Desejos", use_container_width=True, type="primary" if pag_atual == "radar_precos" else "secondary", help="Radar de Preços em Lojas & Lista de Desejos", key="nav_btn_radar_precos"):
-            navegar_para("radar_precos")
-        if st.button("🏛️ Curador Narrativo", use_container_width=True, type="primary" if pag_atual == "curador_narrativo" else "secondary", help="Cruzamento de Clássicos Filosóficos (Context Cache 1M) com HQs", key="nav_btn_curador_narrativo"):
-            navegar_para("curador_narrativo")
+    def _item_nav(label: str, destino: str, key: str, help_text: str = ""):
+        ativo = pag_atual == destino
+        if st.button(
+            label,
+            key=key,
+            use_container_width=True,
+            type="primary" if ativo else "secondary",
+            help=help_text or None,
+        ):
+            navegar_para(destino)
+
+    # Grupo 1: Acervo (acesso diário)
+    st.markdown('<div class="hq-nav-section">Acervo</div>', unsafe_allow_html=True)
+    _item_nav("📚  Catálogo", "principal", "nav_btn_cat", "Visão principal do inventário e Edição do Dia")
+    _item_nav("📖  Em leitura", "em_leitura", "nav_btn_lendo", "HQs que você está lendo no momento")
+    _item_nav("🗂️  Prateleiras", "editar_prateleiras", "nav_btn_prateleiras", "Gerenciar e renomear prateleiras")
+    _item_nav("👥  Personagens", "personagens", "nav_btn_personagens", "Descobrir, consultar fichas e gerenciar personagens das suas HQs")
+    _item_nav("🛒  Radar e desejos", "radar_precos", "nav_btn_radar_precos", "Radar de preços em lojas e lista de desejos")
+
+    # Grupo 2: Curadoria e IA
+    st.markdown('<div class="hq-nav-section">Curadoria e IA</div>', unsafe_allow_html=True)
+    _item_nav("🏛️  Curador narrativo", "curador_narrativo", "nav_btn_curador_narrativo", "Cruzamento de clássicos filosóficos com HQs")
+    _item_nav("💬  Curador virtual", "curador_virtual", "nav_btn_curador", "Assistente e recomendações da coleção")
+    _item_nav("🎙️  Storyteller", "storyteller", "nav_btn_story", "Aquecimento de leitura e narração por IA")
+    _item_nav("🧭  Ordem de leitura", "ordem_leitura", "nav_btn_ordem", "Cronologia e ordem de leitura de sagas")
+    _item_nav("🔍  Detetive DNA", "dna_colecao", "nav_btn_dna", "Diagnóstico do DNA da coleção e volumes faltantes")
+    _item_nav("🧠  Quiz do acervo", "quiz_acervo", "nav_btn_quiz", "Trivia e quiz interativo do seu acervo")
+
+    # Grupo 3: Entrada e manutenção (recolhido por padrão, abre automaticamente se ativo)
+    paginas_manutencao = {
+        "captura_prateleira",
+        "cadastro_manual",
+        "atualizacao_manual",
+        "importacao_lote",
+        "importacao_arquivo",
+        "crud_assistido",
+        "auditoria_duplicatas",
+    }
+    st.markdown("")
+    with st.expander("Entrada e manutenção", expanded=(pag_atual in paginas_manutencao)):
+        _item_nav("📸  Foto da prateleira", "captura_prateleira", "nav_btn_captura_prat", "Identificar HQs por foto da prateleira")
+        _item_nav("➕  Cadastro manual", "cadastro_manual", "nav_btn_cadastro_manual", "Cadastrar HQ informando o link do Guia dos Quadrinhos")
+        _item_nav("🔗  Atualização manual", "atualizacao_manual", "nav_btn_atualizacao_manual", "Atualizar HQ por ID via link manual")
+        _item_nav("📦  Importação em lote", "importacao_lote", "nav_btn_lote", "Importar coleções inteiras com curadoria IA")
+        _item_nav("📄  Importar arquivo", "importacao_arquivo", "nav_btn_import_txt", "Importar HQs a partir de arquivo texto (.txt)")
+        _item_nav("🛠️  CRUD assistido", "crud_assistido", "nav_btn_crud_ass", "Operações de edição assistidas por IA")
+        _item_nav("🧹  Duplicatas", "auditoria_duplicatas", "nav_btn_dups", "Auditoria e limpeza de duplicatas")
 
     st.markdown("---")
-    
-    # Campo para chave de API do Gemini
+
+    # Estatísticas compactas da coleção
+    stats = database.obter_estatisticas()
+    st.markdown('<div class="hq-nav-section" style="margin-top:0;">Resumo do acervo</div>', unsafe_allow_html=True)
+    col_m1, col_m2 = st.columns(2)
+    with col_m1:
+        st.metric("HQs", f"{stats['total_hqs']:,}".replace(",", "."))
+        st.metric("Lidos", stats.get("total_lidos", 0))
+    with col_m2:
+        st.metric("Prateleiras", stats["total_prateleiras"])
+        st.metric("Em leitura", stats.get("total_lendo", 0))
+
+    if stats["total_hqs"] > 0:
+        pct_lido = (stats.get("total_lidos", 0) / stats["total_hqs"]) * 100
+        media_av = stats.get("media_avaliacao", 0.0)
+        av_str = f" · Nota {media_av:.1f}/5" if media_av > 0 else ""
+        st.caption(f"Leitura: **{pct_lido:.1f}%** · {stats['total_editoras']} editoras{av_str}")
+        st.progress(pct_lido / 100)
+
+    csv_data = database.exportar_inventario_csv_bytes()
+    if csv_data:
+        st.download_button(
+            label="Exportar inventário (CSV)",
+            data=csv_data,
+            file_name="inventario_hqs.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+    st.markdown("---")
+
+    # Configurações técnicas recolhidas (expande automaticamente se faltar chave da API)
     env_api_key = os.getenv("GEMINI_API_KEY", "")
-    api_key_input = st.text_input(
-        "Chave de API do Gemini:",
-        value=env_api_key,
-        type="password",
-        help="Obtenha sua chave gratuita em https://aistudio.google.com"
-    )
-    
-    if api_key_input:
-        os.environ["GEMINI_API_KEY"] = api_key_input
-        st.success("✅ Chave de API configurada!", icon="🔑")
-    else:
-        st.warning("⚠️ Insira sua chave de API para habilitar a IA.")
-
-    # Seletor de Modelo Gemini
-    modelo_selecionado = st.selectbox(
-        "Modelo do Gemini:",
-        options=[
-            "Automático (Otimizado)",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.8-flash",
-            "gemini-flash-latest",
-            "gemini-3.1-flash-lite",
-            "gemini-3.1-pro-preview",
-            "gemini-pro-latest"
-        ],
-        index=0,
-        key="seletor_modelo_gemini",
-        help="Automático: gemini-3.7-flash / 3.6 com fallback inteligente para máxima velocidade, curadoria e precisão de metadados."
-    )
-
-    def resolver_modelo(tipo: str) -> str:
-        if modelo_selecionado != "Automático (Otimizado)":
-            return modelo_selecionado
-        return "gemini-3.7-flash"
-
-    # Indicador de Banco de Dados
     tem_cred_turso = bool(database.get_turso_credentials(ignorar_flag_local=True)[0])
-    if database.is_using_turso():
-        st.success("☁️ **Banco: Turso Cloud (Permanente)**", icon="🗄️")
-        with st.expander("🔄 Sincronização / Backup", expanded=False):
-            st.caption("Gerenciamento entre o banco na nuvem e o SQLite local:")
+    banco_label = "Turso Cloud" if database.is_using_turso() else "SQLite local"
+    storage_label = "Firebase" if storage_service.storage_habilitado() else "Local"
+    st.markdown(
+        f'<div class="hq-status-line">Banco: <strong>{banco_label}</strong> · Imagens: <strong>{storage_label}</strong></div>',
+        unsafe_allow_html=True,
+    )
+
+    with st.expander("Configurações (IA e nuvem)", expanded=(not bool(env_api_key))):
+        api_key_input = st.text_input(
+            "Chave de API do Gemini",
+            value=env_api_key,
+            type="password",
+            help="Obtenha sua chave em https://aistudio.google.com",
+        )
+        if api_key_input:
+            os.environ["GEMINI_API_KEY"] = api_key_input
+            st.caption("Chave Gemini ativa.")
+        else:
+            st.warning("Insira sua chave de API para habilitar a IA.")
+
+        modelo_selecionado = st.selectbox(
+            "Modelo do Gemini",
+            options=[
+                "Automático (Otimizado)",
+                "gemini-3.7-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash",
+                "gemini-3.8-flash",
+                "gemini-flash-latest",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-pro-preview",
+                "gemini-pro-latest",
+            ],
+            index=0,
+            key="seletor_modelo_gemini",
+            help="Automático: gemini-3.7-flash / 3.6 com fallback inteligente.",
+        )
+
+        st.markdown("---")
+        st.caption("**Créditos e consumo Gemini (estimado)**")
+        painel_uso = gemini_usage_tracker.obter_painel_creditos()
+        cred_ini_brl = painel_uso["credito_inicial_brl"]
+        gasto_tot_brl = painel_uso["gasto_total_brl"]
+        saldo_est_brl = painel_uso["saldo_restante_brl"]
+        cotacao_atual = painel_uso["cotacao_usd_brl"]
+
+        if cred_ini_brl > 0:
+            c_u1, c_u2 = st.columns(2)
+            with c_u1:
+                st.metric("Saldo est.", gemini_usage_tracker.formatar_brl(saldo_est_brl, 2))
+            with c_u2:
+                st.metric("Gasto est.", gemini_usage_tracker.formatar_brl(gasto_tot_brl, 2))
+            st.progress(min(1.0, painel_uso["pct_usado"] / 100.0))
+        else:
+            c_u1, c_u2 = st.columns(2)
+            with c_u1:
+                st.metric("Gasto est.", gemini_usage_tracker.formatar_brl(gasto_tot_brl, 2))
+            with c_u2:
+                st.metric("Chamadas", painel_uso["chamadas_total"])
+
+        st.caption(
+            f"Tokens: **{painel_uso['tokens_total']:,}** "
+            f"(mês: {painel_uso['tokens_mes']:,}) · "
+            f"Imagens IA: **{painel_uso['imagens_geradas']}**"
+        )
+
+        c_inp1, c_inp2 = st.columns([1.6, 1.0])
+        with c_inp1:
+            novo_cred_brl = st.number_input(
+                "Créditos carregados (R$)",
+                min_value=0.0,
+                max_value=50000.0,
+                value=float(round(cred_ini_brl, 2)),
+                step=10.0,
+                format="%.2f",
+                key="input_credito_gemini_brl",
+                help="Informe o valor em Reais (R$) de créditos que você possui no AI Studio Billing.",
+            )
+        with c_inp2:
+            nova_cotacao = st.number_input(
+                "US$ → R$",
+                min_value=1.0,
+                max_value=20.0,
+                value=float(round(cotacao_atual, 2)),
+                step=0.10,
+                format="%.2f",
+                key="input_cotacao_usd_brl",
+                help="Cotação usada para converter os preços da tabela Gemini (em US$) para Reais.",
+            )
+
+        c_cred1, c_cred2 = st.columns(2)
+        with c_cred1:
+            if st.button("Salvar saldo", key="btn_salvar_credito_gemini", use_container_width=True):
+                gemini_usage_tracker.definir_credito_inicial_brl(novo_cred_brl)
+                gemini_usage_tracker.definir_cotacao_usd_brl(nova_cotacao)
+                st.toast(f"Crédito definido para {gemini_usage_tracker.formatar_brl(novo_cred_brl, 2)}.")
+                st.rerun()
+        with c_cred2:
+            if st.button("Zerar uso", key="btn_zerar_uso_gemini", use_container_width=True, help="Zera o histórico local de consumo para iniciar um novo ciclo"):
+                database.zerar_historico_uso_gemini()
+                st.toast("Contador de uso zerado.")
+                st.rerun()
+
+        st.caption("[Consultar saldo oficial no AI Studio Billing](https://aistudio.google.com/billing)")
+        st.markdown("---")
+
+        if database.is_using_turso():
+            st.caption("Sincronização entre Turso Cloud e SQLite local:")
             col_sync1, col_sync2 = st.columns(2)
             with col_sync1:
-                if st.button("📥 Baixar Nuvem", key="btn_sync_turso_local", use_container_width=True, help="Baixa todo o catálogo da nuvem para o SQLite local"):
+                if st.button("Baixar nuvem", key="btn_sync_turso_local", use_container_width=True, help="Baixa o catálogo da nuvem para o SQLite local"):
                     prog_bar = st.progress(0, text="Iniciando sincronização...")
                     def _prog_streamlit(atual, total):
                         pct = int((atual / total) * 100) if total > 0 else 100
@@ -2428,13 +2553,13 @@ with st.sidebar:
                     try:
                         with st.spinner("Replicando tabelas da nuvem..."):
                             res_sync = database.sincronizar_turso_para_local(progresso_callback=_prog_streamlit)
-                        st.success(f"✅ Baixado! {res_sync['hqs']:,} HQs em {res_sync['tempo_segundos']:.1f}s.")
+                        st.success(f"Baixado: {res_sync['hqs']:,} HQs em {res_sync['tempo_segundos']:.1f}s.")
                         if res_sync.get("backup_path"):
-                            st.caption(f"🛡️ Cópia anterior: `{os.path.basename(res_sync['backup_path'])}`")
+                            st.caption(f"Cópia anterior: `{os.path.basename(res_sync['backup_path'])}`")
                     except Exception as ex_sync:
                         st.error(f"Erro ao sincronizar: {ex_sync}")
             with col_sync2:
-                if st.button("📤 Enviar Local", key="btn_sync_local_turso", use_container_width=True, help="Envia todo o catálogo local para o Turso Cloud"):
+                if st.button("Enviar local", key="btn_sync_local_turso", use_container_width=True, help="Envia o catálogo local para o Turso Cloud"):
                     prog_bar_up = st.progress(0, text="Iniciando envio...")
                     def _prog_up_streamlit(atual, total):
                         pct = int((atual / total) * 100) if total > 0 else 100
@@ -2442,133 +2567,28 @@ with st.sidebar:
                     try:
                         with st.spinner("Enviando dados locais para o Turso..."):
                             res_up = database.sincronizar_local_para_turso(progresso_callback=_prog_up_streamlit)
-                        st.success(f"✅ Enviado! {res_up['hqs']:,} HQs em {res_up['tempo_segundos']:.1f}s.")
+                        st.success(f"Enviado: {res_up['hqs']:,} HQs em {res_up['tempo_segundos']:.1f}s.")
                         if res_up.get("backup_turso_path"):
-                            st.caption(f"🛡️ Backup prévio: `{os.path.basename(res_up['backup_turso_path'])}`")
+                            st.caption(f"Backup prévio: `{os.path.basename(res_up['backup_turso_path'])}`")
                     except Exception as ex_up:
                         st.error(f"Erro ao enviar: {ex_up}")
-    else:
-        st.info("💾 **Banco: SQLite Local**", icon="📁")
-        if tem_cred_turso:
-            with st.expander("☁️ Conectar / Enviar ao Turso", expanded=False):
-                st.caption("Envie seus dados locais para o Turso Cloud:")
-                if st.button("📤 Subir Catálogo Local para Turso", key="btn_upload_to_turso_from_local", use_container_width=True):
-                    prog_bar_up2 = st.progress(0, text="Iniciando envio...")
-                    def _prog_up_st2(atual, total):
-                        pct = int((atual / total) * 100) if total > 0 else 100
-                        prog_bar_up2.progress(pct, text=f"Enviando {atual:,} de {total:,} HQs ({pct}%)...")
-                    try:
-                        with st.spinner("Enviando dados para a nuvem Turso..."):
-                            res_up2 = database.sincronizar_local_para_turso(progresso_callback=_prog_up_st2)
-                        st.success(f"✅ Enviado! {res_up2['hqs']:,} HQs em {res_up2['tempo_segundos']:.1f}s.")
-                    except Exception as ex_up2:
-                        st.error(f"Erro ao enviar: {ex_up2}")
+        elif tem_cred_turso:
+            if st.button("Subir catálogo local para Turso", key="btn_upload_to_turso_from_local", use_container_width=True):
+                prog_bar_up2 = st.progress(0, text="Iniciando envio...")
+                def _prog_up_st2(atual, total):
+                    pct = int((atual / total) * 100) if total > 0 else 100
+                    prog_bar_up2.progress(pct, text=f"Enviando {atual:,} de {total:,} HQs ({pct}%)...")
+                try:
+                    with st.spinner("Enviando dados para a nuvem Turso..."):
+                        res_up2 = database.sincronizar_local_para_turso(progresso_callback=_prog_up_st2)
+                    st.success(f"Enviado: {res_up2['hqs']:,} HQs em {res_up2['tempo_segundos']:.1f}s.")
+                except Exception as ex_up2:
+                    st.error(f"Erro ao enviar: {ex_up2}")
 
-    st.markdown("---")
-    
-    # Métricas gerais do inventário
-    stats = database.obter_estatisticas()
-    st.subheader("📊 Estatísticas da Coleção")
-    col_m1, col_m2 = st.columns(2)
-    with col_m1:
-        st.metric("Total de HQs", stats["total_hqs"])
-        st.metric("📖 Lidos", stats.get("total_lidos", 0))
-        st.metric("Editoras", stats["total_editoras"])
-        st.metric("⭐ Média Aval.", f"{stats.get('media_avaliacao', 0.0):.1f} / 5" if stats.get("media_avaliacao", 0.0) > 0 else "-")
-    with col_m2:
-        st.markdown(
-            """
-            <style>
-            div.st-key-btn_metric_prat,
-            div.st-key-btn_metric_em_leitura {
-                margin-bottom: 0.5rem !important;
-            }
-            div.st-key-btn_metric_prat button,
-            div.st-key-btn_metric_em_leitura button {
-                background: transparent !important;
-                border: none !important;
-                box-shadow: none !important;
-                padding: 0 !important;
-                margin: 0 !important;
-                text-align: left !important;
-                justify-content: flex-start !important;
-                align-items: flex-start !important;
-                cursor: pointer !important;
-                height: auto !important;
-                min-height: 0 !important;
-                outline: none !important;
-            }
-            div.st-key-btn_metric_prat button,
-            div.st-key-btn_metric_prat button *,
-            div.st-key-btn_metric_em_leitura button,
-            div.st-key-btn_metric_em_leitura button * {
-                font-size: 2.25rem !important;
-                font-weight: 700 !important;
-                line-height: 1.15 !important;
-                color: inherit !important;
-            }
-            div.st-key-btn_metric_prat button:hover,
-            div.st-key-btn_metric_prat button:hover *,
-            div.st-key-btn_metric_em_leitura button:hover,
-            div.st-key-btn_metric_em_leitura button:hover * {
-                color: #ff4b4b !important;
-                text-decoration: underline !important;
-            }
-            div.st-key-btn_metric_prat button:active,
-            div.st-key-btn_metric_prat button:focus,
-            div.st-key-btn_metric_em_leitura button:active,
-            div.st-key-btn_metric_em_leitura button:focus {
-                background: transparent !important;
-                border: none !important;
-                box-shadow: none !important;
-            }
-            </style>
-            <div data-testid="stMetricLabel" style="margin-bottom: 2px;">
-                <p style="margin: 0; font-size: 14px; font-weight: 400; line-height: 1.25; color: inherit; opacity: 0.8;">Prateleiras</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        if st.button(str(stats["total_prateleiras"]), key="btn_metric_prat", help="Clique no número para abrir o Gerenciador de Prateleiras"):
-            st.session_state["pagina_atual"] = "editar_prateleiras"
-            st.rerun()
-
-        st.markdown(
-            """
-            <div data-testid="stMetricLabel" style="margin-bottom: 2px;">
-                <p style="margin: 0; font-size: 14px; font-weight: 400; line-height: 1.25; color: inherit; opacity: 0.8;">📚 Em Leitura</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        if st.button(str(stats.get("total_lendo", 0)), key="btn_metric_em_leitura", help="Clique no número para abrir a seção de HQs Em Leitura"):
-            st.session_state["pagina_atual"] = "em_leitura"
-            st.rerun()
-
-        st.metric("⏳ Não Lidos", stats.get("total_nao_lidos", 0))
-
-    if stats["total_hqs"] > 0:
-        pct_lido = (stats.get("total_lidos", 0) / stats["total_hqs"]) * 100
-        st.caption(f"Progresso de Leitura: **{pct_lido:.1f}%**")
-        st.progress(pct_lido / 100)
-
-    st.markdown("---")
-
-    # Exportação do inventário para CSV
-    csv_data = database.exportar_inventario_csv_bytes()
-    if csv_data:
-        pass
-        # CSV otimizado em cache via database.exportar_inventario_csv_bytes()
-        st.download_button(
-            label="📥 Exportar Inventário (CSV)",
-            data=csv_data,
-            file_name="inventario_hqs.csv",
-            mime="text/csv",
-            use_container_width=True
-        )
-
-    st.markdown("---")
-    st.caption("🚀 Desenvolvido com **Streamlit** & **Gemini**")
+    def resolver_modelo(tipo: str) -> str:
+        if modelo_selecionado != "Automático (Otimizado)":
+            return modelo_selecionado
+        return "gemini-3.7-flash"
 
 
 # -------------------------------------------------------------
@@ -5269,7 +5289,9 @@ Retorne ESTRITAMENTE um JSON com as chaves: "roteiro", "ilustrador", "valor", "r
                         valores_update.append(val_final)
                     if capa_salvar:
                         campos_update.append("capa = ?")
-                        valores_update.append(capa_salvar)
+                        valores_update.append(
+                            storage_service.garantir_url_imagem(capa_salvar, pasta="capas", prefixo_nome=f"hq_{val_id}")
+                        )
                     if link_final and link_final.startswith("http"):
                         campos_update.append("link_edicao = ?")
                         valores_update.append(link_final)
@@ -6810,22 +6832,26 @@ if st.query_params.get("pagina") == "curador_narrativo" or st.session_state.get(
     curador_narrativo_ui.renderizar_pagina_curador_narrativo(voltar_ao_catalogo, resolver_modelo)
     st.stop()
 
+if st.query_params.get("pagina") == "personagens" or st.session_state.get("pagina_atual") == "personagens":
+    personagens_ui.renderizar_pagina_personagens(
+        voltar_callback=voltar_ao_catalogo,
+        resolver_modelo_callback=resolver_modelo,
+    )
+    st.stop()
+
 
 # -------------------------------------------------------------
 # CABEÇALHO PRINCIPAL
 # -------------------------------------------------------------
-st.title("📚 Catalogador Inteligente de HQs")
-st.markdown(
-    "Tire fotos das prateleiras da sua coleção diretamente com a câmera do smartphone. "
-    "A IA identificará os títulos, edições, editoras, **gênero**, **roteirista/escritor** e **desenhista/ilustrador** e salvará automaticamente no seu banco de dados."
+st.title("Catálogo de HQs")
+st.caption(
+    "Explore seu acervo, acompanhe leituras e organize edições com busca inteligente e curadoria por IA."
 )
-
-st.markdown("---")
 
 # -------------------------------------------------------------
 # DESTAQUE: EDIÇÃO DO DIA
 # -------------------------------------------------------------
-st.markdown("### 🌟 Edição do Dia")
+st.markdown("### Edição do dia")
 
 # Gerenciamento da Edição do Dia na sessão e no banco
 data_hoje = datetime.now().strftime("%Y-%m-%d")
@@ -6844,93 +6870,90 @@ if not hq_dia:
 
 if hq_dia:
     with st.container(border=True):
-        col_capa, col_detalhes = st.columns([1.1, 3.2], gap="medium")
-        
+        col_capa, col_detalhes = st.columns([1.0, 3.2], gap="large")
+
         with col_capa:
             img_capa = obter_imagem_capa(hq_dia.get("capa"))
             tem_capa = bool(hq_dia.get("capa") and str(hq_dia["capa"]).strip())
-            legenda_capa = "Foto da Capa" if tem_capa else "Capa Padrão (Não cadastrada)"
             with st.container(key=f"capa_box_dia_{hq_dia['id']}_{len(str(hq_dia.get('capa') or ''))}"):
-                st.image(img_capa, caption=legenda_capa, use_container_width=True)
-            
-            btn_abrir_link_man = st.button("🔗 Link Manual", key="btn_link_manual_dia", use_container_width=True, type="secondary", help="Inserir link direto do Guia dos Quadrinhos para extrair dados da HQ")
-            if btn_abrir_link_man:
-                st.session_state[f"abrir_modal_link_manual_{int(hq_dia['id'])}"] = True
-                dialog_link_manual(int(hq_dia["id"]))
-            elif st.session_state.get(f"abrir_modal_link_manual_{int(hq_dia['id'])}"):
-                dialog_link_manual(int(hq_dia["id"]))
-
-            col_btn_c1, col_btn_c2 = st.columns(2)
-            with col_btn_c1:
-                if st.button("🖼️ Buscar Capas", key="btn_buscar_capa_dia", use_container_width=True, help="Procurar opções de capa desta HQ na internet"):
-                    dialog_buscar_capa(int(hq_dia["id"]))
-            with col_btn_c2:
-                if st.button("💰 Buscar Preço", key="btn_buscar_preco_capa_dia", use_container_width=True, help="Consultar e comparar preços online desta HQ"):
-                    dialog_buscar_preco(int(hq_dia["id"]))
-
-            label_foto = "📷 Enviar Foto" if not tem_capa else "📷 Alterar Foto"
-            if st.button(label_foto, key="btn_add_capa_dia", use_container_width=True, help="Tire uma foto ou faça upload da capa desta edição"):
-                dialog_cadastrar_capa(int(hq_dia["id"]))
+                st.image(img_capa, use_container_width=True)
 
         with col_detalhes:
-            st.subheader(f"📖 {hq_dia['titulo']}")
+            import html as _html
 
-            meta_itens = []
-            if hq_dia.get("edicao"):
-                meta_itens.append(f"🔖 **Edição/Vol:** {hq_dia['edicao']}")
-            if hq_dia.get("editora"):
-                meta_itens.append(f"🏢 **Editora:** {hq_dia['editora']}")
-            if hq_dia.get("genero"):
-                meta_itens.append(f"🏷️ **Gênero:** {hq_dia['genero']}")
+            titulo_seguro = _html.escape(str(hq_dia.get("titulo") or ""))
+            edicao_raw = str(hq_dia.get("edicao") or "").strip()
+            editora_raw = str(hq_dia.get("editora") or "").strip() or "Não informada"
+            genero_raw = str(hq_dia.get("genero") or "").strip() or "Não informado"
             escritor_dia = str(hq_dia.get("escritor") or "").strip()
-            if escritor_dia and escritor_dia.lower() not in ["não informado", "nao informado", "none", "null", "-"]:
-                meta_itens.append(f"✍️ **Roteirista:** {escritor_dia}")
-            else:
-                meta_itens.append("✍️ **Roteirista:** `Não informado`")
-
+            if not escritor_dia or escritor_dia.lower() in ["não informado", "nao informado", "none", "null", "-"]:
+                escritor_dia = "Não informado"
             ilustrador_dia = str(hq_dia.get("ilustrador") or "").strip()
-            if ilustrador_dia and ilustrador_dia.lower() not in ["não informado", "nao informado", "none", "null", "-"]:
-                meta_itens.append(f"🎨 **Ilustrador:** {ilustrador_dia}")
-            else:
-                meta_itens.append("🎨 **Ilustrador:** `Não informado`")
-            if hq_dia.get("prateleira"):
-                meta_itens.append(f"📍 **Prateleira:** `{hq_dia['prateleira']}`")
-
+            if not ilustrador_dia or ilustrador_dia.lower() in ["não informado", "nao informado", "none", "null", "-"]:
+                ilustrador_dia = "Não informado"
+            prateleira_raw = str(hq_dia.get("prateleira") or "").strip() or "Sem prateleira"
             valor_dia = float(hq_dia.get("valor") or 0.0)
-            if valor_dia > 0:
-                meta_itens.append(f"💰 **Valor:** `R$ {valor_dia:.2f}`")
-            else:
-                meta_itens.append(f"💰 **Valor:** `Não informado`")
-
-            termo_gq_google = " ".join(f"{hq_dia['titulo']} {hq_dia.get('edicao') or ''} guiadosquadrinhos".split())
-            url_google_gq = f"https://www.google.com/search?q={urllib.parse.quote_plus(termo_gq_google)}"
-            meta_itens.append(f"🌐 **Link GuiaDosQuadrinhos:** [{termo_gq_google} ➔]({url_google_gq})")
-
-            if meta_itens:
-                st.markdown(" • ".join(meta_itens))
-
+            valor_fmt = f"R$ {valor_dia:.2f}".replace(".", ",") if valor_dia > 0 else "Não informado"
             status_leitura = hq_dia.get("lido", "Não Lido")
             aval = int(hq_dia.get("avaliacao") or 0)
-            aval_texto = ("⭐" * aval + f" ({aval}/5)") if aval > 0 else "⚪ Sem avaliação"
-            st.caption(f"Status: **{status_leitura}** | Avaliação: **{aval_texto}**")
+            aval_texto = f"{aval}/5" if aval > 0 else "Sem nota"
 
-            st.markdown("---")
+            st.subheader(f"{hq_dia['titulo']}" + (f" ({edicao_raw})" if edicao_raw else ""))
 
-            st.markdown("#### 📝 Resumo")
+            meta_pares = [
+                ("Editora", editora_raw),
+                ("Gênero", genero_raw),
+                ("Roteiro", escritor_dia),
+                ("Arte", ilustrador_dia),
+                ("Prateleira", prateleira_raw),
+                ("Valor", valor_fmt),
+                ("Leitura", f"{status_leitura} · {aval_texto}"),
+            ]
+            meta_html_itens = "".join(
+                f'<div><div class="hq-meta-label">{_html.escape(k)}</div>'
+                f'<div class="hq-meta-value">{_html.escape(v)}</div></div>'
+                for k, v in meta_pares
+            )
+            st.markdown(f'<div class="hq-meta-grid">{meta_html_itens}</div>', unsafe_allow_html=True)
+
             resumo_texto = (hq_dia.get("resumo") or "").strip()
             if resumo_texto:
-                st.markdown(f"> {resumo_texto}")
+                st.markdown(
+                    f'<div class="hq-resumo-quote">{_html.escape(resumo_texto)}</div>',
+                    unsafe_allow_html=True,
+                )
             else:
-                st.info("ℹ️ *Esta edição ainda não possui um resumo cadastrado. Você pode adicioná-lo editando a HQ pelo formulário ou tabela.*")
+                st.caption("Esta edição ainda não possui resumo cadastrado.")
 
+            termo_gq_google = " ".join(f"{hq_dia['titulo']} {edicao_raw} guiadosquadrinhos".split())
+            url_google_gq = f"https://www.google.com/search?q={urllib.parse.quote_plus(termo_gq_google)}"
+            links_ref = []
             if hq_dia.get("link_edicao") and str(hq_dia["link_edicao"]).startswith("http"):
-                st.markdown(f"🔗 [Abrir ficha desta edição no Guia dos Quadrinhos ➔]({hq_dia['link_edicao']})")
+                links_ref.append(f"[Ficha no Guia dos Quadrinhos]({hq_dia['link_edicao']})")
+            links_ref.append(f"[Pesquisar no Guia dos Quadrinhos]({url_google_gq})")
+            st.caption(" · ".join(links_ref))
 
-            st.markdown("")
+            # Mantém abertura automática do modal de link manual caso esteja em fluxo ativo
+            if st.session_state.get(f"abrir_modal_link_manual_{int(hq_dia['id'])}"):
+                dialog_link_manual(int(hq_dia["id"]))
 
-            col_b1, col_b2, col_b3, col_b4, col_b5, col_b6 = st.columns([1.1, 1.1, 1.3, 1.0, 1.0, 1.0])
+            # Barra enxuta de ações: 1 CTA primário + 2 ações rápidas + 1 popover de gerenciamento
+            col_b1, col_b2, col_b3, col_b4 = st.columns([1.3, 1.1, 1.1, 1.2])
+            is_lido = str(hq_dia.get("lido", "")).strip().lower() == "lido"
             with col_b1:
-                if st.button("🎲 Sortear Outra", key="btn_sortear_outra_dia", use_container_width=True, help="Sortear aleatoriamente outro quadrinho da sua coleção sem repetir recentes"):
+                btn_lido_label = "Marcar não lido" if is_lido else "Marcar como lido"
+                if st.button(btn_lido_label, key="btn_marcar_lido_dia", type="primary", use_container_width=True):
+                    novo_status_dia = "Não Lido" if is_lido else "Lido"
+                    database.definir_status_leitura(int(hq_dia["id"]), novo_status_dia)
+                    st.toast(f"Status atualizado para '{novo_status_dia}'.")
+                    st.rerun()
+            with col_b2:
+                if st.button("Storyteller", key="btn_story_dia", use_container_width=True, help="Aquecimento narrativo com narração por voz de IA"):
+                    st.session_state["storyteller_hq_id"] = int(hq_dia["id"])
+                    st.session_state["pagina_atual"] = "storyteller"
+                    st.rerun()
+            with col_b3:
+                if st.button("Sortear outra", key="btn_sortear_outra_dia", use_container_width=True, help="Sortear outro quadrinho da coleção"):
                     old_id_dia = int(hq_dia["id"])
                     for k_old in [
                         f"abrir_modal_link_manual_{old_id_dia}",
@@ -6945,57 +6968,36 @@ if hq_dia:
                     if outra_hq:
                         st.session_state["edicao_do_dia_id"] = outra_hq["id"]
                         st.rerun()
-            with col_b2:
-                if st.button("🎙️ Storyteller", key="btn_story_dia", use_container_width=True, help="Ouvir o aquecimento narrativo desta edição com narração por voz de IA"):
-                    st.session_state["storyteller_hq_id"] = int(hq_dia["id"])
-                    st.session_state["pagina_atual"] = "storyteller"
-                    st.rerun()
-            with col_b3:
-                is_lido = str(hq_dia.get("lido", "")).strip().lower() == "lido"
-                btn_lido_label = "📖 Marcar Não Lido" if is_lido else "✅ Marcar como Lido"
-                btn_lido_help = "Alterar status para Não Lido" if is_lido else "Marcar este quadrinho como Lido na coleção"
-                if st.button(btn_lido_label, key="btn_marcar_lido_dia", use_container_width=True, help=btn_lido_help):
-                    novo_status_dia = "Não Lido" if is_lido else "Lido"
-                    database.definir_status_leitura(int(hq_dia["id"]), novo_status_dia)
-                    st.toast(f"Status atualizado para '{novo_status_dia}'!", icon="✅" if novo_status_dia == "Lido" else "📖")
-                    st.rerun()
             with col_b4:
-                if st.button("⭐ Avaliar HQ", key="btn_avaliar_hq_dia", use_container_width=True, help="Dar uma nota de 1 a 5 estrelas para esta HQ"):
-                    dialog_avaliar_hq(int(hq_dia["id"]))
-            with col_b5:
-                if st.button("✏️ Editar HQ", key="btn_editar_hq_dia", use_container_width=True, help="Editar informações desta HQ"):
-                    dialog_editar_hq(int(hq_dia["id"]))
-            with col_b6:
-                if st.button("🗑️ Excluir HQ", key="btn_excluir_hq_dia", use_container_width=True, help="Excluir este quadrinho da coleção"):
-                    dialog_excluir_hq(int(hq_dia["id"]))
+                with st.popover("Gerenciar edição", use_container_width=True):
+                    if st.button("Editar informações", key="btn_editar_hq_dia", use_container_width=True):
+                        dialog_editar_hq(int(hq_dia["id"]))
+                    if st.button("Avaliar (1 a 5)", key="btn_avaliar_hq_dia", use_container_width=True):
+                        dialog_avaliar_hq(int(hq_dia["id"]))
+                    label_foto = "Alterar capa" if tem_capa else "Enviar capa"
+                    if st.button(label_foto, key="btn_add_capa_dia", use_container_width=True):
+                        dialog_cadastrar_capa(int(hq_dia["id"]))
+                    if st.button("Buscar capas online", key="btn_buscar_capa_dia", use_container_width=True):
+                        dialog_buscar_capa(int(hq_dia["id"]))
+                    if st.button("Buscar preço online", key="btn_buscar_preco_capa_dia", use_container_width=True):
+                        dialog_buscar_preco(int(hq_dia["id"]))
+                    if st.button("Atualizar via link manual", key="btn_link_manual_dia", use_container_width=True):
+                        st.session_state[f"abrir_modal_link_manual_{int(hq_dia['id'])}"] = True
+                        dialog_link_manual(int(hq_dia["id"]))
+                    st.divider()
+                    if st.button("Excluir HQ", key="btn_excluir_hq_dia", use_container_width=True):
+                        dialog_excluir_hq(int(hq_dia["id"]))
 else:
     with st.container(border=True):
-        st.info("📚 **Nenhuma edição cadastrada no momento.** Tire fotos da sua prateleira ou adicione títulos para ver a **Edição do Dia** em destaque aqui!", icon="✨")
+        st.info("Nenhuma edição cadastrada no momento. Adicione títulos ou fotografe sua prateleira para ver a Edição do Dia aqui.")
 
 st.markdown("---")
-
-
 
 
 # -------------------------------------------------------------
 # SEÇÃO 2: VISUALIZAÇÃO DO INVENTÁRIO COMPLETO
 # -------------------------------------------------------------
-with st.expander("📚 Ver Inventário Atual (Banco de Dados SQLite)", expanded=True):
-    st.markdown(
-        """
-        <style>
-        /* Melhora a legibilidade e evita cortes nos menus suspensos de filtros */
-        div[data-baseweb="select"] {
-            min-width: 100% !important;
-        }
-        div[data-baseweb="select"] div {
-            white-space: normal !important;
-            text-overflow: unset !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True
-    )
+with st.expander("Inventário completo", expanded=True):
 
     # Linha 1 de Filtros: Busca e Ordenação
     col_filtro_busca, col_filtro_coluna, col_filtro_direcao = st.columns([2.2, 1.2, 1.0])

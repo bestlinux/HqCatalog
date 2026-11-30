@@ -210,7 +210,7 @@ def gerar_ilustracoes_guia(
     pendentes = [
         (idx, p)
         for idx, p in enumerate(paralelos)
-        if not (p.get("imagem_b64") or "").strip()
+        if not (p.get("imagem_url") or p.get("imagem_b64") or "").strip()
     ]
     total = len(pendentes)
     if total == 0:

@@ -33,6 +33,16 @@ def _decodificar_imagem_b64(data_uri: str) -> Optional[bytes]:
         return None
 
 
+def _resolver_imagem_paralelo(paralelo: Dict[str, Any]) -> Any:
+    """Retorna URL http(s) do Firebase Storage ou bytes decodificados de Base64 legado."""
+    ref = str(paralelo.get("imagem_url") or paralelo.get("imagem_b64") or "").strip()
+    if not ref:
+        return None
+    if ref.startswith("http://") or ref.startswith("https://"):
+        return ref
+    return _decodificar_imagem_b64(ref)
+
+
 def _destacar_citacao_no_paragrafo(paragrafo: str, citacao: str) -> str:
     """Destaca em negrito/mark a citação dentro do parágrafo original (sem HTML inseguro)."""
     if not paragrafo or not citacao:
@@ -175,18 +185,34 @@ def _renderizar_visualizador_guia(
             if p.get("pergunta_reflexao"):
                 st.caption(f"💭 **Para refletir na leitura:** *{p['pergunta_reflexao']}*")
 
-            img_bytes = _decodificar_imagem_b64(p.get("imagem_b64") or "")
-            if img_bytes:
+            img_exibir = _resolver_imagem_paralelo(p)
+            if img_exibir:
                 legenda = p.get("imagem_legenda") or f"{p.get('titulo_paralelo', '')} — {p.get('conceito_filosofico', '')}".strip(" —")
-                st.image(img_bytes, caption=legenda, use_container_width=True)
+                st.image(img_exibir, caption=legenda, use_container_width=True)
             else:
-                if st.button(
-                    "🎨 Gerar ilustração deste paralelo",
-                    key=f"{key_prefix}_gen_img_{idx}",
-                    help="Gera uma ilustração editorial simbólica via Gemini para este paralelo.",
-                ):
+                estilo_padrao = st.session_state.get("cn_estilo_img")
+                idx_estilo_padrao = (
+                    narrative_curator.ESTILOS_ILUSTRACAO.index(estilo_padrao)
+                    if estilo_padrao in narrative_curator.ESTILOS_ILUSTRACAO
+                    else 0
+                )
+                c_est, c_btn_img = st.columns([2.2, 1.4], vertical_alignment="bottom")
+                with c_est:
+                    estilo_usar = st.selectbox(
+                        "Estilo visual das ilustrações:",
+                        options=narrative_curator.ESTILOS_ILUSTRACAO,
+                        index=idx_estilo_padrao,
+                        key=f"{key_prefix}_estilo_img_{idx}",
+                    )
+                with c_btn_img:
+                    clicou_gerar_img = st.button(
+                        "🎨 Gerar ilustração deste paralelo",
+                        key=f"{key_prefix}_gen_img_{idx}",
+                        use_container_width=True,
+                        help="Gera uma ilustração editorial simbólica via Gemini para este paralelo.",
+                    )
+                if clicou_gerar_img:
                     with st.spinner(f"Ilustrando paralelo {idx}: {p.get('titulo_paralelo', '')}..."):
-                        estilo_usar = st.session_state.get("cn_estilo_img") or narrative_curator.ESTILOS_ILUSTRACAO[0]
                         img_uri = narrative_curator.gerar_ilustracao_paralelo(
                             obra_ficcao=guia.get("obra_ficcao", ""),
                             paralelo=p,

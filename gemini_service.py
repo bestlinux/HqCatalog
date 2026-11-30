@@ -124,10 +124,20 @@ def get_gemini_client(api_key: Optional[str] = None) -> Any:
         )
     if types is not None and hasattr(types, "HttpOptions"):
         try:
-            return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=90000))
+            client_inst = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=90000))
+            try:
+                import gemini_usage_tracker
+                return gemini_usage_tracker.envolver_cliente_gemini(client_inst)
+            except Exception:
+                return client_inst
         except Exception:
             pass
-    return genai.Client(api_key=key)
+    client_inst = genai.Client(api_key=key)
+    try:
+        import gemini_usage_tracker
+        return gemini_usage_tracker.envolver_cliente_gemini(client_inst)
+    except Exception:
+        return client_inst
 
 
 def higienizar_item_hq(item: Dict[str, Any]) -> Dict[str, Any]:

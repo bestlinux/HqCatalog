@@ -32,6 +32,35 @@ import jev_engine
 DB_DEFAULT_PATH = os.getenv("DB_PATH", "hqs_inventario.db")
 DB_FILE = DB_DEFAULT_PATH
 
+try:
+    import storage_service
+except ImportError:
+    storage_service = None
+
+
+def _normalizar_capa_para_persistencia(
+    capa: str,
+    db_path: str = DB_DEFAULT_PATH,
+    prefixo: str = "",
+) -> str:
+    """
+    Se a capa for Base64 (data:image/...) e estivermos gravando no banco principal
+    com Firebase Storage habilitado, envia a imagem para o bucket e retorna a URL.
+    Em bancos temporários de teste (db_path != DB_DEFAULT_PATH), mantém o valor original.
+    """
+    capa_limpa = (capa or "").strip()
+    if not capa_limpa or not capa_limpa.startswith("data:image"):
+        return capa_limpa
+    if db_path != DB_DEFAULT_PATH:
+        return capa_limpa
+    if storage_service is None or not storage_service.storage_habilitado():
+        return capa_limpa
+    return storage_service.garantir_url_imagem(
+        capa_limpa,
+        pasta="capas",
+        prefixo_nome=prefixo,
+    )
+
 
 def get_turso_credentials(ignorar_flag_local: bool = False) -> tuple[Optional[str], Optional[str]]:
     """Recupera as credenciais do Turso do ambiente ou dos secrets do Streamlit."""
@@ -335,6 +364,57 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
         if "__turso__" in _INITIALIZED_DBS and not force:
             return
 
+    create_table_personagens_sql = """
+    CREATE TABLE IF NOT EXISTS personagens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hq_id INTEGER,
+        obra_origem TEXT DEFAULT '',
+        nome TEXT NOT NULL,
+        nome_completo TEXT DEFAULT '',
+        codinomes TEXT DEFAULT '',
+        primeira_aparicao TEXT DEFAULT '',
+        criadores TEXT DEFAULT '',
+        editora TEXT DEFAULT '',
+        estado_atual TEXT DEFAULT '',
+        especie TEXT DEFAULT '',
+        genero TEXT DEFAULT '',
+        familia TEXT DEFAULT '',
+        ocupacao TEXT DEFAULT '',
+        aliados TEXT DEFAULT '',
+        inimigos TEXT DEFAULT '',
+        afiliacoes TEXT DEFAULT '',
+        base_operacoes TEXT DEFAULT '',
+        resumo_biografico TEXT DEFAULT '',
+        ficha_completa_json TEXT DEFAULT '{}',
+        fonte_dados TEXT DEFAULT '',
+        fonte_url TEXT DEFAULT '',
+        imagem_url TEXT DEFAULT '',
+        imagem_estilo TEXT DEFAULT '',
+        notas_pessoais TEXT DEFAULT '',
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+    create_table_gemini_uso_sql = """
+    CREATE TABLE IF NOT EXISTS gemini_uso_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        modelo TEXT NOT NULL,
+        tokens_entrada INTEGER DEFAULT 0,
+        tokens_saida INTEGER DEFAULT 0,
+        tokens_cache INTEGER DEFAULT 0,
+        tokens_pensamento INTEGER DEFAULT 0,
+        imagens_geradas INTEGER DEFAULT 0,
+        custo_estimado_usd REAL DEFAULT 0.0,
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+    create_table_app_config_sql = """
+    CREATE TABLE IF NOT EXISTS app_configuracoes (
+        chave TEXT PRIMARY KEY,
+        valor TEXT DEFAULT '',
+        atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
     create_table_sql = """
     CREATE TABLE IF NOT EXISTS hqs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -399,6 +479,9 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 (create_table_corpus_obras_sql, []),
                 (create_table_corpus_caches_sql, []),
                 (create_table_guias_narrativos_sql, []),
+                (create_table_personagens_sql, []),
+                (create_table_gemini_uso_sql, []),
+                (create_table_app_config_sql, []),
                 (seed_prateleiras_sql, [])
             ]
             colunas_turso = [
@@ -433,6 +516,9 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
             cursor.execute(create_table_corpus_obras_sql)
             cursor.execute(create_table_corpus_caches_sql)
             cursor.execute(create_table_guias_narrativos_sql)
+            cursor.execute(create_table_personagens_sql)
+            cursor.execute(create_table_gemini_uso_sql)
+            cursor.execute(create_table_app_config_sql)
             try:
                 cursor.execute(seed_prateleiras_sql)
             except Exception:
@@ -973,7 +1059,11 @@ def salvar_hqs(
             valor_raw = 0.0
         valor_val = max(0.0, valor_raw)
         estado_val = (item.get("estado_conservacao") or item.get("estado") or "Excelente").strip()
-        capa = (item.get("capa") or item.get("capa_url") or "").strip()
+        capa = _normalizar_capa_para_persistencia(
+            (item.get("capa") or item.get("capa_url") or "").strip(),
+            db_path=db_path,
+            prefixo=titulo[:40] if titulo else "",
+        )
         resenha = (item.get("resenha") or "").strip()
         resumo = (item.get("resumo") or "").strip()
 
@@ -2052,7 +2142,7 @@ def atualizar_hq(
         val_avaliacao,
         val_valor,
         estado_conservacao.strip(),
-        (obter_hq_por_id(hq_id, db_path) or {}).get("capa", capa.strip()) if capa.strip() in _THUMB_STRINGS_SET else capa.strip(),
+        (obter_hq_por_id(hq_id, db_path) or {}).get("capa", capa.strip()) if capa.strip() in _THUMB_STRINGS_SET else _normalizar_capa_para_persistencia(capa.strip(), db_path=db_path, prefixo=f"hq_{hq_id}"),
         resenha.strip(),
         resumo.strip(),
         hq_id
@@ -2078,7 +2168,7 @@ def atualizar_hq(
 def definir_capa(hq_id: int, capa: str, db_path: str = DB_DEFAULT_PATH) -> bool:
     """Salva diretamente a imagem/foto da capa de uma HQ."""
     sql = "UPDATE hqs SET capa = ? WHERE id = ?"
-    url_clean = (capa or "").strip()
+    url_clean = _normalizar_capa_para_persistencia(capa, db_path=db_path, prefixo=f"hq_{hq_id}")
     if is_using_turso() and db_path == DB_DEFAULT_PATH:
         try:
             res = executar_turso_query(sql, [url_clean, hq_id])
@@ -3270,6 +3360,58 @@ def deletar_corpus_cache(cache_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:
     return affected > 0
 
 
+def _normalizar_guia_json_para_persistencia(
+    guia_json: str,
+    db_path: str = DB_DEFAULT_PATH,
+    guia_id: Optional[int] = None,
+) -> str:
+    """
+    Sobe ilustrações Base64 de paralelos do Curador Narrativo para a pasta 'curador/'
+    no Firebase Storage e substitui pela URL permanente.
+    Em bancos temporários de teste (db_path != DB_DEFAULT_PATH), mantém o JSON intacto.
+    """
+    if not guia_json or not isinstance(guia_json, str):
+        return guia_json
+    if "data:image" not in guia_json:
+        return guia_json
+    if db_path != DB_DEFAULT_PATH:
+        return guia_json
+    if storage_service is None or not storage_service.storage_habilitado():
+        return guia_json
+
+    try:
+        import json as _json
+        obj = _json.loads(guia_json)
+        if not isinstance(obj, dict):
+            return guia_json
+        paralelos = obj.get("paralelos")
+        if not isinstance(paralelos, list):
+            return guia_json
+
+        alterado = False
+        pref_guia = f"guia_{guia_id}" if guia_id else "guia"
+        for idx, p in enumerate(paralelos, start=1):
+            if not isinstance(p, dict):
+                continue
+            img_val = str(p.get("imagem_b64") or "").strip()
+            if img_val.startswith("data:image"):
+                nova_url = storage_service.garantir_url_imagem(
+                    img_val,
+                    pasta="curador",
+                    prefixo_nome=f"{pref_guia}_p{idx}",
+                    max_dim=1200,
+                    quality=85,
+                )
+                if nova_url and nova_url != img_val:
+                    p["imagem_b64"] = nova_url
+                    alterado = True
+
+        return _json.dumps(obj, ensure_ascii=False) if alterado else guia_json
+    except Exception as exc:
+        print(f"[database] Aviso ao normalizar imagens do guia narrativo: {exc}")
+        return guia_json
+
+
 def salvar_guia_narrativo(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
     sql = """
     INSERT INTO guias_narrativos (
@@ -3285,7 +3427,7 @@ def salvar_guia_narrativo(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH)
         dados.get("lente_analise", "Geral"),
         dados.get("modelo_usado", ""),
         1 if dados.get("usou_cache") else 0,
-        dados["guia_json"],
+        _normalizar_guia_json_para_persistencia(dados["guia_json"], db_path=db_path),
     ]
     last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
     return int(last_id or 0)
@@ -3301,9 +3443,14 @@ def obter_guia_narrativo_por_id(guia_id: int, db_path: str = DB_DEFAULT_PATH) ->
 
 
 def atualizar_guia_narrativo_json(guia_id: int, guia_json: str, db_path: str = DB_DEFAULT_PATH) -> bool:
+    guia_json_norm = _normalizar_guia_json_para_persistencia(
+        guia_json,
+        db_path=db_path,
+        guia_id=int(guia_id),
+    )
     _, affected = _exec_cn_write(
         "UPDATE guias_narrativos SET guia_json = ? WHERE id = ?",
-        [guia_json, int(guia_id)],
+        [guia_json_norm, int(guia_id)],
         db_path=db_path,
     )
     return affected > 0
@@ -3312,3 +3459,394 @@ def atualizar_guia_narrativo_json(guia_id: int, guia_json: str, db_path: str = D
 def deletar_guia_narrativo(guia_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:
     _, affected = _exec_cn_write("DELETE FROM guias_narrativos WHERE id = ?", [int(guia_id)], db_path=db_path)
     return affected > 0
+
+
+# =============================================================
+# SESSÃO: PERSONAGENS (CRUD + FIREBASE STORAGE 'personagens/')
+# =============================================================
+
+_PERSONAGEM_CAMPOS = [
+    "hq_id",
+    "obra_origem",
+    "nome",
+    "nome_completo",
+    "codinomes",
+    "primeira_aparicao",
+    "criadores",
+    "editora",
+    "estado_atual",
+    "especie",
+    "genero",
+    "familia",
+    "ocupacao",
+    "aliados",
+    "inimigos",
+    "afiliacoes",
+    "base_operacoes",
+    "resumo_biografico",
+    "ficha_completa_json",
+    "fonte_dados",
+    "fonte_url",
+    "imagem_url",
+    "imagem_estilo",
+    "notas_pessoais",
+]
+
+
+def _normalizar_imagem_personagem(
+    imagem_val: str,
+    db_path: str = DB_DEFAULT_PATH,
+    prefixo: str = "",
+) -> str:
+    """Sobe imagem Base64 do personagem para a pasta 'personagens/' no Firebase Storage."""
+    img_s = (imagem_val or "").strip()
+    if not img_s or not img_s.startswith("data:image"):
+        return img_s
+    if db_path != DB_DEFAULT_PATH:
+        return img_s
+    if storage_service is None or not storage_service.storage_habilitado():
+        return img_s
+    return storage_service.garantir_url_imagem(
+        img_s,
+        pasta="personagens",
+        prefixo_nome=prefixo or "personagem",
+        max_dim=1024,
+        quality=85,
+    )
+
+
+def salvar_personagem(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
+    """Insere um novo personagem no banco (Turso ou SQLite)."""
+    nome_val = str(dados.get("nome") or "").strip()
+    if not nome_val:
+        raise ValueError("Nome do personagem é obrigatório.")
+
+    import json as _json
+    ficha_json = dados.get("ficha_completa_json", "{}")
+    if isinstance(ficha_json, (dict, list)):
+        ficha_json = _json.dumps(ficha_json, ensure_ascii=False)
+    else:
+        ficha_json = str(ficha_json or "{}")
+
+    img_norm = _normalizar_imagem_personagem(
+        str(dados.get("imagem_url") or ""),
+        db_path=db_path,
+        prefixo=nome_val[:40],
+    )
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    hq_id_raw = dados.get("hq_id")
+    hq_id_val = int(hq_id_raw) if hq_id_raw not in (None, "", 0) else None
+
+    sql = """
+    INSERT INTO personagens (
+        hq_id, obra_origem, nome, nome_completo, codinomes,
+        primeira_aparicao, criadores, editora, estado_atual, especie,
+        genero, familia, ocupacao, aliados, inimigos,
+        afiliacoes, base_operacoes, resumo_biografico, ficha_completa_json,
+        fonte_dados, fonte_url, imagem_url, imagem_estilo, notas_pessoais,
+        criado_em, atualizado_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        hq_id_val,
+        str(dados.get("obra_origem") or "").strip(),
+        nome_val,
+        str(dados.get("nome_completo") or "").strip(),
+        str(dados.get("codinomes") or "").strip(),
+        str(dados.get("primeira_aparicao") or "").strip(),
+        str(dados.get("criadores") or "").strip(),
+        str(dados.get("editora") or "").strip(),
+        str(dados.get("estado_atual") or "").strip(),
+        str(dados.get("especie") or "").strip(),
+        str(dados.get("genero") or "").strip(),
+        str(dados.get("familia") or "").strip(),
+        str(dados.get("ocupacao") or "").strip(),
+        str(dados.get("aliados") or "").strip(),
+        str(dados.get("inimigos") or "").strip(),
+        str(dados.get("afiliacoes") or "").strip(),
+        str(dados.get("base_operacoes") or "").strip(),
+        str(dados.get("resumo_biografico") or "").strip(),
+        ficha_json,
+        str(dados.get("fonte_dados") or "").strip(),
+        str(dados.get("fonte_url") or "").strip(),
+        img_norm,
+        str(dados.get("imagem_estilo") or "").strip(),
+        str(dados.get("notas_pessoais") or "").strip(),
+        agora,
+        agora,
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def listar_personagens(
+    hq_id: Optional[int] = None,
+    filtro_texto: str = "",
+    db_path: str = DB_DEFAULT_PATH,
+) -> List[Dict[str, Any]]:
+    """Lista personagens cadastrados com filtros opcionais por HQ e texto."""
+    where_clauses: List[str] = []
+    params: List[Any] = []
+
+    if hq_id is not None:
+        where_clauses.append("hq_id = ?")
+        params.append(int(hq_id))
+
+    ft = (filtro_texto or "").strip()
+    if ft:
+        like_pat = f"%{ft}%"
+        where_clauses.append(
+            "(LOWER(nome) LIKE LOWER(?) OR LOWER(nome_completo) LIKE LOWER(?) "
+            "OR LOWER(codinomes) LIKE LOWER(?) OR LOWER(obra_origem) LIKE LOWER(?) "
+            "OR LOWER(editora) LIKE LOWER(?))"
+        )
+        params.extend([like_pat] * 5)
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    sql = f"SELECT * FROM personagens {where_sql} ORDER BY id DESC"
+    return _exec_cn_select(sql, params, db_path=db_path)
+
+
+def obter_personagem_por_id(
+    personagem_id: int,
+    db_path: str = DB_DEFAULT_PATH,
+) -> Optional[Dict[str, Any]]:
+    rows = _exec_cn_select(
+        "SELECT * FROM personagens WHERE id = ? LIMIT 1",
+        [int(personagem_id)],
+        db_path=db_path,
+    )
+    return rows[0] if rows else None
+
+
+def buscar_personagem_por_nome(
+    nome: str,
+    hq_id: Optional[int] = None,
+    db_path: str = DB_DEFAULT_PATH,
+) -> Optional[Dict[str, Any]]:
+    """Busca personagem por nome (case-insensitive), priorizando vínculo com hq_id se fornecido."""
+    nome_limpo = (nome or "").strip()
+    if not nome_limpo:
+        return None
+    if hq_id is not None:
+        rows = _exec_cn_select(
+            "SELECT * FROM personagens WHERE LOWER(TRIM(nome)) = LOWER(TRIM(?)) AND hq_id = ? LIMIT 1",
+            [nome_limpo, int(hq_id)],
+            db_path=db_path,
+        )
+        if rows:
+            return rows[0]
+    rows = _exec_cn_select(
+        "SELECT * FROM personagens WHERE LOWER(TRIM(nome)) = LOWER(TRIM(?)) ORDER BY id DESC LIMIT 1",
+        [nome_limpo],
+        db_path=db_path,
+    )
+    return rows[0] if rows else None
+
+
+def atualizar_personagem(
+    personagem_id: int,
+    dados: Dict[str, Any],
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    """Atualiza os campos fornecidos de um personagem existente."""
+    import json as _json
+
+    campos_sql: List[str] = []
+    params: List[Any] = []
+
+    nome_ref = str(dados.get("nome") or f"personagem_{personagem_id}")[:40]
+    for campo in _PERSONAGEM_CAMPOS:
+        if campo not in dados:
+            continue
+        val = dados[campo]
+        if campo == "hq_id":
+            val = int(val) if val not in (None, "", 0) else None
+        elif campo == "ficha_completa_json":
+            if isinstance(val, (dict, list)):
+                val = _json.dumps(val, ensure_ascii=False)
+            else:
+                val = str(val or "{}")
+        elif campo == "imagem_url":
+            val = _normalizar_imagem_personagem(str(val or ""), db_path=db_path, prefixo=nome_ref)
+        else:
+            val = str(val or "").strip()
+        campos_sql.append(f"{campo} = ?")
+        params.append(val)
+
+    if not campos_sql:
+        return False
+
+    campos_sql.append("atualizado_em = ?")
+    params.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    params.append(int(personagem_id))
+
+    _, affected = _exec_cn_write(
+        f"UPDATE personagens SET {', '.join(campos_sql)} WHERE id = ?",
+        params,
+        db_path=db_path,
+    )
+    return affected > 0
+
+
+def deletar_personagem(
+    personagem_id: int,
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    """
+    Remove um personagem do banco e, quando aplicável, exclui automaticamente
+    sua imagem da pasta 'personagens/' no Firebase Storage (caso nenhum outro
+    personagem referencie a mesma URL).
+    """
+    existente = obter_personagem_por_id(personagem_id, db_path=db_path)
+    img_url = str((existente or {}).get("imagem_url") or "").strip()
+
+    _, affected = _exec_cn_write(
+        "DELETE FROM personagens WHERE id = ?",
+        [int(personagem_id)],
+        db_path=db_path,
+    )
+    if affected <= 0:
+        return False
+
+    if (
+        img_url
+        and db_path == DB_DEFAULT_PATH
+        and storage_service is not None
+        and storage_service.storage_habilitado()
+        and img_url.startswith("https://firebasestorage.googleapis.com/")
+    ):
+        # Confirma que nenhum outro personagem usa a mesma URL antes de deletar do bucket
+        outros = _exec_cn_select(
+            "SELECT id FROM personagens WHERE imagem_url = ? LIMIT 1",
+            [img_url],
+            db_path=db_path,
+        )
+        if not outros:
+            storage_service.deletar_imagem_por_url(img_url)
+
+    return True
+
+
+# =============================================================
+# TELEMETRIA DE CONSUMO & SALDO ESTIMADO DA API GEMINI
+# =============================================================
+
+def obter_configuracao(
+    chave: str,
+    padrao: str = "",
+    db_path: str = DB_DEFAULT_PATH,
+) -> str:
+    rows = _exec_cn_select(
+        "SELECT valor FROM app_configuracoes WHERE chave = ? LIMIT 1",
+        [str(chave).strip()],
+        db_path=db_path,
+    )
+    if rows and rows[0].get("valor") is not None:
+        return str(rows[0]["valor"])
+    return padrao
+
+
+def definir_configuracao(
+    chave: str,
+    valor: Any,
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sql = """
+    INSERT INTO app_configuracoes (chave, valor, atualizado_em)
+    VALUES (?, ?, ?)
+    ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em
+    """
+    _, affected = _exec_cn_write(sql, [str(chave).strip(), str(valor), agora], db_path=db_path)
+    return affected > 0
+
+
+def registrar_uso_gemini(
+    modelo: str,
+    tokens_entrada: int = 0,
+    tokens_saida: int = 0,
+    tokens_cache: int = 0,
+    tokens_pensamento: int = 0,
+    imagens_geradas: int = 0,
+    custo_estimado_usd: float = 0.0,
+    db_path: str = DB_DEFAULT_PATH,
+) -> int:
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sql = """
+    INSERT INTO gemini_uso_log (
+        modelo, tokens_entrada, tokens_saida, tokens_cache,
+        tokens_pensamento, imagens_geradas, custo_estimado_usd, criado_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        str(modelo or "desconhecido").strip(),
+        max(0, int(tokens_entrada or 0)),
+        max(0, int(tokens_saida or 0)),
+        max(0, int(tokens_cache or 0)),
+        max(0, int(tokens_pensamento or 0)),
+        max(0, int(imagens_geradas or 0)),
+        max(0.0, float(custo_estimado_usd or 0.0)),
+        agora,
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def obter_resumo_uso_gemini(
+    db_path: str = DB_DEFAULT_PATH,
+) -> Dict[str, Any]:
+    """Retorna totais acumulados e do mês atual de tokens e custo estimado em USD."""
+    mes_prefixo = datetime.now().strftime("%Y-%m") + "%"
+    rows_total = _exec_cn_select(
+        """
+        SELECT
+            COUNT(*) AS chamadas,
+            COALESCE(SUM(tokens_entrada), 0) AS tokens_entrada,
+            COALESCE(SUM(tokens_saida), 0) AS tokens_saida,
+            COALESCE(SUM(tokens_cache), 0) AS tokens_cache,
+            COALESCE(SUM(tokens_pensamento), 0) AS tokens_pensamento,
+            COALESCE(SUM(imagens_geradas), 0) AS imagens_geradas,
+            COALESCE(SUM(custo_estimado_usd), 0.0) AS custo_usd
+        FROM gemini_uso_log
+        """,
+        [],
+        db_path=db_path,
+    )
+    rows_mes = _exec_cn_select(
+        """
+        SELECT
+            COUNT(*) AS chamadas,
+            COALESCE(SUM(tokens_entrada + tokens_saida + tokens_pensamento), 0) AS tokens_mes,
+            COALESCE(SUM(custo_estimado_usd), 0.0) AS custo_mes_usd
+        FROM gemini_uso_log
+        WHERE criado_em LIKE ?
+        """,
+        [mes_prefixo],
+        db_path=db_path,
+    )
+    t = rows_total[0] if rows_total else {}
+    m = rows_mes[0] if rows_mes else {}
+    t_in = int(t.get("tokens_entrada") or 0)
+    t_out = int(t.get("tokens_saida") or 0)
+    t_cache = int(t.get("tokens_cache") or 0)
+    t_think = int(t.get("tokens_pensamento") or 0)
+    return {
+        "chamadas_total": int(t.get("chamadas") or 0),
+        "tokens_entrada": t_in,
+        "tokens_saida": t_out,
+        "tokens_cache": t_cache,
+        "tokens_pensamento": t_think,
+        "tokens_total": t_in + t_out + t_think,
+        "imagens_geradas": int(t.get("imagens_geradas") or 0),
+        "custo_total_usd": float(t.get("custo_usd") or 0.0),
+        "chamadas_mes": int(m.get("chamadas") or 0),
+        "tokens_mes": int(m.get("tokens_mes") or 0),
+        "custo_mes_usd": float(m.get("custo_mes_usd") or 0.0),
+    }
+
+
+def zerar_historico_uso_gemini(db_path: str = DB_DEFAULT_PATH) -> bool:
+    _, affected = _exec_cn_write("DELETE FROM gemini_uso_log", [], db_path=db_path)
+    return affected >= 0
