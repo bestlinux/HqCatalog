@@ -111,7 +111,7 @@ NÃO adicione nenhum texto introdutório ou explicativo fora do array JSON.
 DEFAULT_GEMINI_API_KEY = ""
 
 
-def get_gemini_client(api_key: Optional[str] = None) -> Any:
+def get_gemini_client(api_key: Optional[str] = None, api_version: Optional[str] = None) -> Any:
     """
     Inicializa e retorna o cliente oficial do Google GenAI com timeout configurado.
     Se a api_key não for passada, busca na variável de ambiente GEMINI_API_KEY ou st.session_state.
@@ -124,7 +124,10 @@ def get_gemini_client(api_key: Optional[str] = None) -> Any:
         )
     if types is not None and hasattr(types, "HttpOptions"):
         try:
-            client_inst = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=90000))
+            http_kwargs: Dict[str, Any] = {"timeout": 90000}
+            if api_version:
+                http_kwargs["api_version"] = api_version
+            client_inst = genai.Client(api_key=key, http_options=types.HttpOptions(**http_kwargs))
             try:
                 import gemini_usage_tracker
                 return gemini_usage_tracker.envolver_cliente_gemini(client_inst)

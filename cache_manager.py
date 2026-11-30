@@ -31,6 +31,38 @@ REGRAS INVIOLÁVEIS:
 MIN_TOKENS_CACHE_ESTIMADO = 2048
 MAX_TOKENS_JANELA_UTIL = 950_000
 
+# Context Caching explícito (endpoint /v1beta/cachedContents) requer api_version='v1beta'
+# e modelos ativos da família Gemini 3 (modelos 2.5 foram descontinuados e retornam 404).
+CACHE_API_VERSION = "v1beta"
+MODELO_CACHE_PADRAO = "gemini-3.8-flash"
+MODELOS_CACHE_RECOMENDADOS = [
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-pro-preview",
+]
+_MAPA_MODELOS_DEPRECADOS: Dict[str, str] = {
+    "gemini-2.5-flash": "gemini-3.8-flash",
+    "gemini-2.5-pro": "gemini-3.1-pro-preview",
+    "gemini-2.0-flash": "gemini-3.8-flash",
+    "gemini-1.5-flash": "gemini-3.8-flash",
+    "gemini-1.5-pro": "gemini-3.1-pro-preview",
+}
+
+
+def normalizar_modelo_cache(modelo: Optional[str]) -> str:
+    """Normaliza o identificador do modelo e migra automaticamente modelos descontinuados."""
+    nome = str(modelo or "").strip()
+    if nome.startswith("models/"):
+        nome = nome[len("models/"):]
+    if not nome:
+        return MODELO_CACHE_PADRAO
+    return _MAPA_MODELOS_DEPRECADOS.get(nome.lower(), nome)
+
+
+def _obter_cliente_cache(api_key: Optional[str] = None) -> Any:
+    """Retorna cliente Gemini explicitamente configurado para v1beta (obrigatório para cachedContents)."""
+    return gemini_service.get_gemini_client(api_key=api_key, api_version=CACHE_API_VERSION)
+
 
 def _agora_utc() -> datetime:
     return datetime.now(timezone.utc)
@@ -88,10 +120,11 @@ def contar_tokens_corpus(
     api_key: Optional[str] = None,
 ) -> int:
     """Conta tokens exatos via API do Gemini, com fallback para estimativa local."""
+    modelo_norm = normalizar_modelo_cache(modelo)
     try:
-        client = gemini_service.get_gemini_client(api_key=api_key)
+        client = _obter_cliente_cache(api_key=api_key)
         resp = client.models.count_tokens(
-            model=modelo,
+            model=modelo_norm,
             contents=texto_corpus,
         )
         return int(getattr(resp, "total_tokens", 0) or 0)
@@ -117,7 +150,14 @@ def criar_ou_reativar_cache_biblioteca(
     if not obras:
         raise ValueError("Nenhuma obra encontrada para os IDs informados.")
 
+    modelo = normalizar_modelo_cache(modelo)
     texto_corpus, _ = montar_texto_corpus(obras)
+    if not texto_corpus.strip():
+        raise ValueError(
+            "Não foi possível carregar o texto ancorado das obras selecionadas. "
+            "Reimporte os arquivos na Biblioteca Filosófica e tente novamente."
+        )
+
     corpus_hash = calcular_hash_biblioteca(obras)
     total_tokens = contar_tokens_corpus(texto_corpus, modelo=modelo, api_key=api_key)
 
@@ -128,7 +168,7 @@ def criar_ou_reativar_cache_biblioteca(
         )
 
     ttl_segundos = max(300, int(ttl_minutos) * 60)
-    client = gemini_service.get_gemini_client(api_key=api_key)
+    client = _obter_cliente_cache(api_key=api_key)
 
     cache_name = ""
     expira_iso = ""
@@ -218,7 +258,7 @@ def renovar_ttl_cache(
         raise ValueError("Cache não encontrado ou sem identificador ativo no Gemini.")
 
     ttl_segundos = max(300, int(minutos_adicionais) * 60)
-    client = gemini_service.get_gemini_client(api_key=api_key)
+    client = _obter_cliente_cache(api_key=api_key)
     updated = client.caches.update(
         name=row["cache_name"],
         config=types.UpdateCachedContentConfig(ttl=f"{ttl_segundos}s"),
@@ -251,7 +291,7 @@ def encerrar_cache_gemini(
     cache_name = row.get("cache_name") or ""
     if cache_name:
         try:
-            client = gemini_service.get_gemini_client(api_key=api_key)
+            client = _obter_cliente_cache(api_key=api_key)
             client.caches.delete(name=cache_name)
         except Exception:
             # Se já expirou no servidor, apenas atualiza status local

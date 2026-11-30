@@ -315,7 +315,11 @@ def gerar_guia_leitura_comentado(
         raise ValueError("As obras associadas a esta biblioteca não foram encontradas.")
 
     ativo, _ = cache_manager.cache_esta_ativo(cache_row)
-    modelo_usar = (cache_row.get("modelo") or modelo_override or "gemini-2.5-flash").strip()
+    modelo_usar = (
+        (cache_row.get("modelo") or "").strip()
+        if ativo and cache_row.get("cache_name")
+        else cache_manager.normalizar_modelo_cache(modelo_override or cache_row.get("modelo"))
+    ) or cache_manager.MODELO_CACHE_PADRAO
     usou_cache = False
 
     prompt_usuario = _construir_prompt_guia(
@@ -327,7 +331,7 @@ def gerar_guia_leitura_comentado(
         qtd_paralelos=qtd_paralelos,
     )
 
-    client = gemini_service.get_gemini_client(api_key=api_key)
+    client = gemini_service.get_gemini_client(api_key=api_key, api_version=cache_manager.CACHE_API_VERSION)
 
     if ativo and cache_row.get("cache_name"):
         # Modo Context Caching (1M+ tokens ancorados no servidor)
@@ -346,7 +350,7 @@ def gerar_guia_leitura_comentado(
         # Modo Contexto Direto (para corpus curto ou cache expirado)
         texto_corpus, _ = cache_manager.montar_texto_corpus(obras)
         response = client.models.generate_content(
-            model=modelo_override or modelo_usar,
+            model=modelo_usar,
             contents=[texto_corpus, prompt_usuario],
             config=types.GenerateContentConfig(
                 system_instruction=cache_manager.SYSTEM_INSTRUCTION_CURADOR_NARRATIVO,
@@ -355,7 +359,6 @@ def gerar_guia_leitura_comentado(
                 temperature=0.3,
             ),
         )
-        modelo_usar = modelo_override or modelo_usar
 
     raw_text = (getattr(response, "text", None) or "").strip()
     if not raw_text:
@@ -422,7 +425,11 @@ def responder_dialogo_socratico(
         raise ValueError("Biblioteca/Cache não encontrado.")
 
     ativo, _ = cache_manager.cache_esta_ativo(cache_row)
-    modelo_usar = (cache_row.get("modelo") or "gemini-2.5-flash").strip()
+    modelo_usar = (
+        (cache_row.get("modelo") or "").strip()
+        if ativo and cache_row.get("cache_name")
+        else cache_manager.normalizar_modelo_cache(cache_row.get("modelo"))
+    ) or cache_manager.MODELO_CACHE_PADRAO
 
     resumo_guia = (
         f"CONTEXTO DO GUIA ATUAL:\n"
@@ -445,7 +452,7 @@ def responder_dialogo_socratico(
         f"inclua o `anchor_id` entre colchetes `[doc_id|SXX|PXXXX]` e a citação literal exata."
     )
 
-    client = gemini_service.get_gemini_client(api_key=api_key)
+    client = gemini_service.get_gemini_client(api_key=api_key, api_version=cache_manager.CACHE_API_VERSION)
     usou_cache = False
 
     if ativo and cache_row.get("cache_name"):

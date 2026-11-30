@@ -262,6 +262,50 @@ class TestCuradorNarrativo(unittest.TestCase):
         self.assertEqual(res["paralelos"][0]["imagem_b64"], data_uri)
         self.assertEqual(chamadas, [(1, 1, "A Queda")])
 
+    def test_normalizar_modelo_cache_e_v1beta(self):
+        from unittest.mock import MagicMock, patch
+
+        self.assertEqual(cache_manager.normalizar_modelo_cache("gemini-2.5-flash"), "gemini-3.8-flash")
+        self.assertEqual(cache_manager.normalizar_modelo_cache("gemini-2.5-pro"), "gemini-3.1-pro-preview")
+        self.assertEqual(cache_manager.normalizar_modelo_cache("models/gemini-2.5-flash"), "gemini-3.8-flash")
+        self.assertEqual(cache_manager.normalizar_modelo_cache("gemini-3.8-flash"), "gemini-3.8-flash")
+        self.assertEqual(cache_manager.normalizar_modelo_cache(""), cache_manager.MODELO_CACHE_PADRAO)
+
+        meta = corpus_loader.processar_arquivo_corpus(
+            nome_arquivo="karamazov_cache.txt",
+            conteudo_bytes=TEXTO_EXEMPLO.encode("utf-8"),
+            titulo="Os Irmãos Karamázov",
+            autor="Fiódor Dostoiévski",
+            storage_dir=self.storage_dir,
+        )
+        obra_id = database.salvar_corpus_obra(meta, db_path=self.db_path)
+
+        fake_client = MagicMock()
+        fake_client.models.count_tokens.return_value = MagicMock(total_tokens=5000)
+        fake_cached = MagicMock(
+            expire_time=datetime.now(timezone.utc) + timedelta(minutes=60),
+            usage_metadata=MagicMock(total_token_count=5000),
+        )
+        fake_cached.name = "cachedContents/test_ok"
+        fake_client.caches.create.return_value = fake_cached
+
+        with patch("gemini_service.get_gemini_client", return_value=fake_client) as mock_get_client:
+            res = cache_manager.criar_ou_reativar_cache_biblioteca(
+                nome_biblioteca="Biblioteca Teste",
+                obra_ids=[obra_id],
+                modelo="gemini-2.5-flash",
+                ttl_minutos=60,
+                db_path=self.db_path,
+            )
+
+        self.assertEqual(res["modelo"], "gemini-3.8-flash")
+        self.assertEqual(res["cache_name"], "cachedContents/test_ok")
+        self.assertEqual(res["status"], "ativo")
+        # Garante que todas as chamadas de cliente do cache pedem api_version="v1beta"
+        for call in mock_get_client.call_args_list:
+            self.assertEqual(call.kwargs.get("api_version"), "v1beta")
+        self.assertEqual(fake_client.caches.create.call_args.kwargs.get("model"), "gemini-3.8-flash")
+
 
 if __name__ == "__main__":
     unittest.main()

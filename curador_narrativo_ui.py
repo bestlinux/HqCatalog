@@ -385,10 +385,9 @@ def renderizar_pagina_curador_narrativo(
                     key="cn_nome_bib",
                 )
             with c_c2:
-                modelo_padrao = resolver_modelo_callback("curador")
+                modelo_padrao = cache_manager.normalizar_modelo_cache(resolver_modelo_callback("curador"))
                 opcoes_modelos_cache = [
-                    "gemini-2.5-flash",
-                    "gemini-2.5-pro",
+                    *cache_manager.MODELOS_CACHE_RECOMENDADOS,
                     modelo_padrao,
                 ]
                 # Remove duplicados mantendo ordem
@@ -397,7 +396,7 @@ def renderizar_pagina_curador_narrativo(
                     "Modelo para o Cache:",
                     options=opcoes_modelos_cache,
                     index=0,
-                    help="Context Caching exige o mesmo modelo na criação e nas consultas. gemini-2.5-flash oferece ótimo custo-benefício; gemini-2.5-pro dá síntese ainda mais profunda.",
+                    help="Context Caching exige o mesmo modelo na criação e nas consultas. gemini-3.8-flash oferece ótimo custo-benefício; gemini-3.1-pro-preview dá síntese ainda mais profunda.",
                     key="cn_modelo_cache",
                 )
             with c_c3:
@@ -460,7 +459,7 @@ def renderizar_pagina_curador_narrativo(
                                             cache_manager.criar_ou_reativar_cache_biblioteca(
                                                 nome_biblioteca=c_row["nome_biblioteca"],
                                                 obra_ids=json.loads(c_row.get("obras_ids_json") or "[]"),
-                                                modelo=c_row.get("modelo") or "gemini-2.5-flash",
+                                                modelo=cache_manager.normalizar_modelo_cache(c_row.get("modelo")),
                                                 ttl_minutos=60,
                                                 cache_id_existente=int(c_row["id"]),
                                             )
