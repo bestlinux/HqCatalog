@@ -30,6 +30,7 @@ import auth
 import jev_engine
 import curador_narrativo_ui
 import personagens_ui
+import sinopses_ui
 import storage_service
 import gemini_usage_tracker
 import ui_theme
@@ -2346,6 +2347,9 @@ with st.sidebar:
             st.session_state["pers_ficha_ativa"] = None
             st.session_state["pers_extraidos_por_hq"] = {}
             st.session_state["pers_crud_ativo_id"] = None
+        if nome_pagina == "sinopses":
+            st.session_state["sin_ficha_ativa"] = None
+            st.session_state["sin_crud_ativo_id"] = None
         if nome_pagina == "principal" and "pagina" in st.query_params:
             del st.query_params["pagina"]
         elif nome_pagina != "principal":
@@ -2369,6 +2373,7 @@ with st.sidebar:
     _item_nav("📖  Em leitura", "em_leitura", "nav_btn_lendo", "HQs que você está lendo no momento")
     _item_nav("🗂️  Prateleiras", "editar_prateleiras", "nav_btn_prateleiras", "Gerenciar e renomear prateleiras")
     _item_nav("👥  Personagens", "personagens", "nav_btn_personagens", "Descobrir, consultar fichas e gerenciar personagens das suas HQs")
+    _item_nav("📝  Sinopse", "sinopses", "nav_btn_sinopses", "Identificar, consultar e gerenciar sinopses e fichas técnicas das suas HQs")
     _item_nav("🛒  Radar e desejos", "radar_precos", "nav_btn_radar_precos", "Radar de preços em lojas e lista de desejos")
 
     # Grupo 2: Curadoria e IA
@@ -6834,6 +6839,13 @@ if st.query_params.get("pagina") == "curador_narrativo" or st.session_state.get(
 
 if st.query_params.get("pagina") == "personagens" or st.session_state.get("pagina_atual") == "personagens":
     personagens_ui.renderizar_pagina_personagens(
+        voltar_callback=voltar_ao_catalogo,
+        resolver_modelo_callback=resolver_modelo,
+    )
+    st.stop()
+
+if st.query_params.get("pagina") == "sinopses" or st.session_state.get("pagina_atual") == "sinopses":
+    sinopses_ui.renderizar_pagina_sinopses(
         voltar_callback=voltar_ao_catalogo,
         resolver_modelo_callback=resolver_modelo,
     )

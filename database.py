@@ -395,6 +395,35 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
         atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     """
+    create_table_sinopses_hqs_sql = """
+    CREATE TABLE IF NOT EXISTS sinopses_hqs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hq_id INTEGER,
+        titulo_hq TEXT DEFAULT '',
+        edicao_hq TEXT DEFAULT '',
+        titulo_oficial TEXT NOT NULL,
+        editora TEXT DEFAULT '',
+        data_publicacao TEXT DEFAULT '',
+        roteiro TEXT DEFAULT '',
+        arte TEXT DEFAULT '',
+        publicacao_original TEXT DEFAULT '',
+        introducao_editorial TEXT DEFAULT '',
+        sinopse TEXT DEFAULT '',
+        formato TEXT DEFAULT '',
+        lombada_capa TEXT DEFAULT '',
+        paginas TEXT DEFAULT '',
+        classificacao_indicativa TEXT DEFAULT '',
+        isbn TEXT DEFAULT '',
+        preco_capa TEXT DEFAULT '',
+        disponibilidade TEXT DEFAULT '',
+        ficha_completa_json TEXT DEFAULT '{}',
+        fonte_dados TEXT DEFAULT '',
+        fonte_url TEXT DEFAULT '',
+        notas_pessoais TEXT DEFAULT '',
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """
     create_table_gemini_uso_sql = """
     CREATE TABLE IF NOT EXISTS gemini_uso_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -480,6 +509,7 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 (create_table_corpus_caches_sql, []),
                 (create_table_guias_narrativos_sql, []),
                 (create_table_personagens_sql, []),
+                (create_table_sinopses_hqs_sql, []),
                 (create_table_gemini_uso_sql, []),
                 (create_table_app_config_sql, []),
                 (seed_prateleiras_sql, [])
@@ -517,6 +547,7 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
             cursor.execute(create_table_corpus_caches_sql)
             cursor.execute(create_table_guias_narrativos_sql)
             cursor.execute(create_table_personagens_sql)
+            cursor.execute(create_table_sinopses_hqs_sql)
             cursor.execute(create_table_gemini_uso_sql)
             cursor.execute(create_table_app_config_sql)
             try:
@@ -3850,3 +3881,216 @@ def obter_resumo_uso_gemini(
 def zerar_historico_uso_gemini(db_path: str = DB_DEFAULT_PATH) -> bool:
     _, affected = _exec_cn_write("DELETE FROM gemini_uso_log", [], db_path=db_path)
     return affected >= 0
+
+
+# ==============================================================================
+# SESSÃO "SINOPSE" — CRUD DE SINOPSES E FICHAS TÉCNICAS DE HQS
+# ==============================================================================
+
+_SINOPSE_CAMPOS = (
+    "hq_id",
+    "titulo_hq",
+    "edicao_hq",
+    "titulo_oficial",
+    "editora",
+    "data_publicacao",
+    "roteiro",
+    "arte",
+    "publicacao_original",
+    "introducao_editorial",
+    "sinopse",
+    "formato",
+    "lombada_capa",
+    "paginas",
+    "classificacao_indicativa",
+    "isbn",
+    "preco_capa",
+    "disponibilidade",
+    "ficha_completa_json",
+    "fonte_dados",
+    "fonte_url",
+    "notas_pessoais",
+)
+
+
+def salvar_sinopse_hq(dados: Dict[str, Any], db_path: str = DB_DEFAULT_PATH) -> int:
+    """Insere uma nova sinopse/ficha editorial de HQ no banco (Turso ou SQLite)."""
+    titulo_val = str(dados.get("titulo_oficial") or dados.get("titulo_hq") or "").strip()
+    if not titulo_val:
+        raise ValueError("Título oficial da HQ é obrigatório.")
+
+    import json as _json
+    ficha_json = dados.get("ficha_completa_json", "{}")
+    if isinstance(ficha_json, (dict, list)):
+        ficha_json = _json.dumps(ficha_json, ensure_ascii=False)
+    else:
+        ficha_json = str(ficha_json or "{}")
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    hq_id_raw = dados.get("hq_id")
+    hq_id_val = int(hq_id_raw) if hq_id_raw not in (None, "", 0) else None
+
+    sql = """
+    INSERT INTO sinopses_hqs (
+        hq_id, titulo_hq, edicao_hq, titulo_oficial, editora,
+        data_publicacao, roteiro, arte, publicacao_original, introducao_editorial,
+        sinopse, formato, lombada_capa, paginas, classificacao_indicativa,
+        isbn, preco_capa, disponibilidade, ficha_completa_json, fonte_dados,
+        fonte_url, notas_pessoais, criado_em, atualizado_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    params = [
+        hq_id_val,
+        str(dados.get("titulo_hq") or "").strip(),
+        str(dados.get("edicao_hq") or "").strip(),
+        titulo_val,
+        str(dados.get("editora") or "").strip(),
+        str(dados.get("data_publicacao") or "").strip(),
+        str(dados.get("roteiro") or "").strip(),
+        str(dados.get("arte") or "").strip(),
+        str(dados.get("publicacao_original") or "").strip(),
+        str(dados.get("introducao_editorial") or "").strip(),
+        str(dados.get("sinopse") or "").strip(),
+        str(dados.get("formato") or "").strip(),
+        str(dados.get("lombada_capa") or "").strip(),
+        str(dados.get("paginas") or "").strip(),
+        str(dados.get("classificacao_indicativa") or "").strip(),
+        str(dados.get("isbn") or "").strip(),
+        str(dados.get("preco_capa") or "").strip(),
+        str(dados.get("disponibilidade") or "").strip(),
+        ficha_json,
+        str(dados.get("fonte_dados") or "").strip(),
+        str(dados.get("fonte_url") or "").strip(),
+        str(dados.get("notas_pessoais") or "").strip(),
+        agora,
+        agora,
+    ]
+    last_id, _ = _exec_cn_write(sql, params, db_path=db_path)
+    return int(last_id or 0)
+
+
+def listar_sinopses_hqs(
+    hq_id: Optional[int] = None,
+    filtro_texto: str = "",
+    db_path: str = DB_DEFAULT_PATH,
+) -> List[Dict[str, Any]]:
+    """Lista sinopses cadastradas com filtros opcionais por HQ e texto."""
+    where_clauses: List[str] = []
+    params: List[Any] = []
+
+    if hq_id is not None:
+        where_clauses.append("hq_id = ?")
+        params.append(int(hq_id))
+
+    ft = (filtro_texto or "").strip()
+    if ft:
+        like_pat = f"%{ft}%"
+        where_clauses.append(
+            "(LOWER(titulo_oficial) LIKE LOWER(?) OR LOWER(titulo_hq) LIKE LOWER(?) "
+            "OR LOWER(editora) LIKE LOWER(?) OR LOWER(roteiro) LIKE LOWER(?) "
+            "OR LOWER(publicacao_original) LIKE LOWER(?) OR LOWER(sinopse) LIKE LOWER(?) "
+            "OR LOWER(isbn) LIKE LOWER(?))"
+        )
+        params.extend([like_pat] * 7)
+
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    sql = f"SELECT * FROM sinopses_hqs {where_sql} ORDER BY id DESC"
+    return _exec_cn_select(sql, params, db_path=db_path)
+
+
+def obter_sinopse_por_id(
+    sinopse_id: int,
+    db_path: str = DB_DEFAULT_PATH,
+) -> Optional[Dict[str, Any]]:
+    rows = _exec_cn_select(
+        "SELECT * FROM sinopses_hqs WHERE id = ? LIMIT 1",
+        [int(sinopse_id)],
+        db_path=db_path,
+    )
+    return rows[0] if rows else None
+
+
+def buscar_sinopse_por_hq_id(
+    hq_id: int,
+    db_path: str = DB_DEFAULT_PATH,
+) -> Optional[Dict[str, Any]]:
+    """Retorna a sinopse mais recente vinculada a uma HQ do acervo."""
+    rows = _exec_cn_select(
+        "SELECT * FROM sinopses_hqs WHERE hq_id = ? ORDER BY id DESC LIMIT 1",
+        [int(hq_id)],
+        db_path=db_path,
+    )
+    return rows[0] if rows else None
+
+
+def atualizar_sinopse_hq(
+    sinopse_id: int,
+    dados: Dict[str, Any],
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    """Atualiza os campos fornecidos de uma sinopse existente."""
+    import json as _json
+
+    campos_sql: List[str] = []
+    params: List[Any] = []
+
+    for campo in _SINOPSE_CAMPOS:
+        if campo not in dados:
+            continue
+        val = dados[campo]
+        if campo == "hq_id":
+            val = int(val) if val not in (None, "", 0) else None
+        elif campo == "ficha_completa_json":
+            if isinstance(val, (dict, list)):
+                val = _json.dumps(val, ensure_ascii=False)
+            else:
+                val = str(val or "{}")
+        else:
+            val = str(val or "").strip()
+        campos_sql.append(f"{campo} = ?")
+        params.append(val)
+
+    if not campos_sql:
+        return False
+
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    campos_sql.append("atualizado_em = ?")
+    params.append(agora)
+    params.append(int(sinopse_id))
+
+    sql = f"UPDATE sinopses_hqs SET {', '.join(campos_sql)} WHERE id = ?"
+    _, affected = _exec_cn_write(sql, params, db_path=db_path)
+    return affected > 0
+
+
+def deletar_sinopse_hq(sinopse_id: int, db_path: str = DB_DEFAULT_PATH) -> bool:
+    """Exclui uma sinopse cadastrada do banco."""
+    _, affected = _exec_cn_write(
+        "DELETE FROM sinopses_hqs WHERE id = ?",
+        [int(sinopse_id)],
+        db_path=db_path,
+    )
+    return affected > 0
+
+
+def aplicar_sinopse_na_hq(
+    hq_id: int,
+    sinopse_dados: Dict[str, Any],
+    db_path: str = DB_DEFAULT_PATH,
+) -> bool:
+    """Copia a sinopse (e introdução editorial, se houver) para o campo resumo da tabela hqs."""
+    if not hq_id:
+        return False
+    intro = str(sinopse_dados.get("introducao_editorial") or "").strip()
+    sinopse = str(sinopse_dados.get("sinopse") or "").strip()
+    partes = [p for p in (intro, sinopse) if p]
+    texto_final = "\n\n".join(partes).strip()
+    if not texto_final:
+        return False
+    _, affected = _exec_cn_write(
+        "UPDATE hqs SET resumo = ? WHERE id = ?",
+        [texto_final, int(hq_id)],
+        db_path=db_path,
+    )
+    return affected > 0
+
