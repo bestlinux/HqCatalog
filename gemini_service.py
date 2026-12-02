@@ -5141,6 +5141,80 @@ Retorne ESTRITAMENTE um JSON com as chaves:
     return resultado
 
 
+def gerar_prompt_animacao_capa(
+    imagem_bytes: bytes,
+    titulo: str,
+    sinopse: str = "",
+    resenha: str = "",
+    escritor: str = "",
+    ilustrador: str = "",
+    genero: str = "",
+    duracao_s: int = 4,
+    api_key: Optional[str] = None,
+    modelo: Optional[str] = None,
+) -> str:
+    """
+    Analisa a capa da HQ + sinopse + resenha pessoal usando o Gemini (modo híbrido)
+    e retorna um prompt cinematográfico em inglês otimizado para LTX-Video Image-to-Video
+    no ComfyUI local.
+    """
+    if not imagem_bytes:
+        raise ValueError("A imagem da capa é obrigatória para gerar o prompt de animação.")
+
+    client = get_gemini_client(api_key=api_key)
+    modelo_alvo = modelo or "gemini-3.5-flash"
+
+    mime_type = "image/jpeg"
+    if imagem_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        mime_type = "image/png"
+    elif imagem_bytes[:4] == b"RIFF" and imagem_bytes[8:12] == b"WEBP":
+        mime_type = "image/webp"
+
+    contexto_linhas = [f"Comic Title: {titulo or 'Unknown'}"]
+    if ilustrador and ilustrador != "Não informado":
+        contexto_linhas.append(f"Illustrator / Art Style reference: {ilustrador}")
+    if escritor and escritor != "Não informado":
+        contexto_linhas.append(f"Writer: {escritor}")
+    if genero and genero != "Outro":
+        contexto_linhas.append(f"Genre: {genero}")
+    if (sinopse or "").strip():
+        contexto_linhas.append(f"Synopsis (for mood & story context): {sinopse.strip()[:1200]}")
+    if (resenha or "").strip():
+        contexto_linhas.append(f"Reader's personal review (for emotional tone & atmosphere): {resenha.strip()[:1200]}")
+
+    instrucao = (
+        f"You are an expert Animation Director creating a single Image-to-Video prompt for LTX-Video "
+        f"(duration: ~{int(duracao_s)} seconds) that brings this comic book cover to life.\n\n"
+        "METADATA & CONTEXT:\n"
+        + "\n".join(contexto_linhas)
+        + "\n\nRULES:\n"
+        "1. Write ONE cohesive, vivid paragraph in ENGLISH (75 to 120 words).\n"
+        "2. Strictly preserve the exact visual art style visible in the cover (e.g., 2D graphic novel, ligne claire, "
+        "ink crosshatching, manga screentones, watercolor, painted comics, flat colors, dramatic shadows). "
+        "NEVER make it photorealistic or 3D unless the cover itself is.\n"
+        "3. Describe concrete, subtle, physically coherent motion starting from the exact pose/composition on the cover "
+        "(e.g., hair/fabric swaying in a breeze, subtle hand or head movement, drifting clouds/smoke/rain/sparks, flickering light).\n"
+        "4. Translate the emotional tone and themes from the synopsis and personal review into atmosphere, lighting, "
+        "and expression—do NOT include review opinions, ratings, titles, logos, or text.\n"
+        "5. Include one smooth, controlled camera movement (e.g., very slow zoom-in, gentle pan, subtle push-in).\n"
+        "6. Output ONLY the final English prompt text, with no quotes, markdown, or explanations."
+    )
+
+    partes = [
+        types.Part.from_bytes(data=imagem_bytes, mime_type=mime_type),
+        instrucao,
+    ]
+    resp = client.models.generate_content(
+        model=modelo_alvo,
+        contents=partes,
+        config=types.GenerateContentConfig(temperature=0.65),
+    )
+    texto = (getattr(resp, "text", None) or "").strip()
+    if texto.startswith('"') and texto.endswith('"'):
+        texto = texto[1:-1].strip()
+    return texto
+
+
 
 
 

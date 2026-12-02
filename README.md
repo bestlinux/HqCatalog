@@ -13,17 +13,22 @@ Aplicativo web completo em Python para catalogar, gerenciar e explorar coleçõe
    - **Geração manual de imagem de IA** com seletor de estilo visual, salva em WebP na pasta `personagens/` do Firebase Storage.
    - Listagem filtrável e **CRUD completo** (com remoção automática da imagem no Firebase Storage ao excluir).
 3. 📝 **Sessão Sinopse (Identificação via Google/IA & CRUD):**
-   - Seleciona uma **HQ do Acervo** (priorizando HQs *Em Leitura*) e busca automaticamente os dados editoriais da edição via **Gemini + Google Search Grounding ("Modo IA")**.
+   - Seleciona uma **HQ do Acervo** (priorizando HQs *Em Leitura* e ocultando automaticamente da combo as HQs que já possuem sinopse cadastrada) e busca os dados editoriais da edição via **Gemini + Google Search Grounding ("Modo IA")**.
    - Retorna ficha estruturada em layout *Escuro Editorial*: introdução editorial, sinopse, créditos (roteiro/arte), publicação original, especificações técnicas (formato, lombada/capa, páginas, classificação indicativa, ISBN), preço de capa, disponibilidade e fontes consultadas.
    - Cache automático no banco (`sinopses_hqs`, 0 tokens em consultas repetidas), checkbox opcional para copiar a sinopse para o campo **Resumo** da HQ no catálogo principal e **CRUD completo**.
-4. 🏛️ **Curador Narrativo (Context Cache + Ilustrações):** Cruza clássicos filosóficos/literários com as HQs do acervo, gerando guias comentados, diálogos socráticos ancorados e ilustrações editoriais sob demanda com escolha de estilo (salvas na pasta `curador/` do Firebase Storage).
-5. 🧭 **Guia de Ordem de Leitura & Cronologia de Sagas:** Mapeia a cronologia ideal para qualquer saga ou universo (Marvel, DC, Mangás, Vertigo) cruzando com o que você já possui na estante e apontando volumes faltantes.
-6. 🔍 **Detetive de Coleção & DNA do Colecionador:** Analisa todo o acervo, define seu arquétipo de leitor, detecta volumes faltantes em coleções e gera recomendações cirúrgicas de próximas compras.
-7. 🎙️ **Storyteller / Aquecimento de Leitura por Voz:** Cria uma recapitulação dramática e imersiva (*"Previously on..."*) com narração por voz (Web Speech API) antes de abrir as páginas de uma HQ.
-8. 🧠 **Trivia & Quiz Interativo do seu Acervo:** Gera jogos de perguntas e respostas dinâmicos baseados exclusivamente nas tramas, autores e curiosidades das HQs presentes na sua estante.
-9. 💬 **Curador Virtual & Assistente por Voz/Texto:** Responde dúvidas temáticas e indica leituras com base nos resumos do seu catálogo.
-10. 🛒 **Radar de Preços & Lista de Desejos:** Pesquisa de preços em tempo real no Google Shopping via SerpApi e gerenciamento de lista de compras.
-11. 💰 **Rastreador de Consumo & Créditos Gemini (R\$):** Intercepta automaticamente o `usage_metadata` das chamadas Gemini, calcula o custo estimado em Reais (com cotação configurável) e acompanha o saldo estimado restante direto na sidebar.
+4. 🎬 **Sessão Animar Capa (Modo Híbrido — Gemini + ComfyUI Local):**
+   - **Aba `HQs para Animar`:** o **Gemini** analisa a **capa + sinopse + sua resenha pessoal** para redigir um prompt cinematográfico em inglês (editável), enquanto o **ComfyUI local** renderiza o vídeo MP4 (4s, 6s ou 10s) direto na sua GPU com **0 tokens de vídeo** — suportando o motor **⚡ Rápido (`LTX-Video 2B Distilled`, ~13–43s em 8 GB VRAM)** e **🎞️ Alta Qualidade (`LTX 2.5 22B`)**.
+   - **Aba `Animações Cadastradas`:** galeria filtrável com player integrado dos vídeos salvos em `videos/` no **Firebase Storage** (coluna `video_url` no SQLite/Turso), permitindo assistir às animações inclusive no **Streamlit Cloud** e no celular.
+5. ✨ **Carrossel Edição do Dia (5 edições):**
+   - Painel interativo de 5 capas com paginação (`◀` / `▶`) e novo sorteio (`🔄`) integrado ao **Catálogo de HQs** (priorizando HQs sem capa + acesso rápido a *Atualizar via link manual*), **Sinopse**, **Personagens**, **Animar Capa** e **Curador Narrativo** (aba *Gerar Guia Comentado*), executando automaticamente a ação da respectiva sessão ao clicar em uma HQ.
+6. 🏛️ **Curador Narrativo (Context Cache + Ilustrações):** Cruza clássicos filosóficos/literários com as HQs do acervo, gerando guias comentados, diálogos socráticos ancorados e ilustrações editoriais sob demanda com escolha de estilo (salvas na pasta `curador/` do Firebase Storage).
+7. 🧭 **Guia de Ordem de Leitura & Cronologia de Sagas:** Mapeia a cronologia ideal para qualquer saga ou universo (Marvel, DC, Mangás, Vertigo) cruzando com o que você já possui na estante e apontando volumes faltantes.
+8. 🔍 **Detetive de Coleção & DNA do Colecionador:** Analisa todo o acervo, define seu arquétipo de leitor, detecta volumes faltantes em coleções e gera recomendações cirúrgicas de próximas compras.
+9. 🎙️ **Storyteller / Aquecimento de Leitura por Voz:** Cria uma recapitulação dramática e imersiva (*"Previously on..."*) com narração por voz (Web Speech API) antes de abrir as páginas de uma HQ.
+10. 🧠 **Trivia & Quiz Interativo do seu Acervo:** Gera jogos de perguntas e respostas dinâmicos baseados exclusivamente nas tramas, autores e curiosidades das HQs presentes na sua estante.
+11. 💬 **Curador Virtual & Assistente por Voz/Texto:** Responde dúvidas temáticas e indica leituras com base nos resumos do seu catálogo.
+12. 🛒 **Radar de Preços & Lista de Desejos:** Pesquisa de preços em tempo real no Google Shopping via SerpApi e gerenciamento de lista de compras.
+13. 💰 **Rastreador de Consumo & Créditos Gemini (R\$):** Intercepta automaticamente o `usage_metadata` das chamadas Gemini, calcula o custo estimado em Reais (com cotação configurável) e acompanha o saldo estimado restante direto na sidebar.
 
 ---
 
@@ -31,8 +36,9 @@ Aplicativo web completo em Python para catalogar, gerenciar e explorar coleçõe
 - **Python 3.13 / 3.14+**
 - **Streamlit** (tema **Escuro Editorial** via `.streamlit/config.toml` + `ui_theme.py`, sidebar agrupada, `st.data_editor`, `st.popover`, `@st.dialog` e autenticação)
 - **Turso Cloud / SQLite** (modo híbrido transparente com sincronização bidirecional)
-- **Firebase Storage / Google Cloud Storage** (`google-cloud-storage` — imagens convertidas automaticamente para **WebP** e organizadas em `capas/`, `curador/` e `personagens/`)
-- **Google GenAI SDK** (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.1-pro-preview`, modelos de geração de imagem)
+- **Firebase Storage / Google Cloud Storage** (`google-cloud-storage` — imagens convertidas automaticamente para **WebP** e vídeos MP4 organizados em `capas/`, `curador/`, `personagens/` e `videos/`)
+- **Google GenAI SDK** (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.5-flash`, `gemini-3.1-pro-preview`, modelos de geração de imagem)
+- **ComfyUI Local API** (`LTX-Video 2B Distilled` / `LTX 2.5 22B` — geração local de vídeos Image-to-Video sem custo de tokens)
 - **Web Speech API**, **Pandas**, **Pillow**, **BeautifulSoup4**, **SerpApi**
 
 ---
@@ -68,6 +74,9 @@ APP_PASSWORD=sua_senha_segura
 
 # (Opcional) Chave SerpApi para radar de preços Google Shopping
 # SERPAPI_API_KEY=sua_chave_serpapi
+
+# (Opcional) ComfyUI local para gerar animações de capas sem gastar tokens de vídeo
+# COMFYUI_URL=http://127.0.0.1:8188
 ```
 
 > **Credenciais Padrão (Fallback):** Caso não defina no `.env`, o acesso inicial padrão é `admin` / `admin123`.
@@ -101,6 +110,11 @@ HqCatalog/
 ├── personagens_ui.py             # Interface da sessão Personagens (descoberta por HQ + CRUD completo)
 ├── sinopses_service.py           # Busca de sinopse, especificações, preço e disponibilidade de HQs via Google Search + IA
 ├── sinopses_ui.py                # Interface da sessão Sinopse (identificação por HQ, sync com resumo e CRUD completo)
+├── comfyui_service.py            # Cliente da API local do ComfyUI (upload de capa, WebSocket progress e download MP4)
+├── animar_capa_ui.py             # Interface da sessão Animar Capa (HQs para Animar + Animações Cadastradas)
+├── edicao_dia_carousel.py        # Componente reutilizável de carrossel 'Edição do Dia' (5 edições)
+├── workflow_ltx2b_fast_api.json  # Workflow API ComfyUI rápido (LTX-Video 2B Distilled, ~13–43s)
+├── workflow_ltx_api.json         # Workflow API ComfyUI alta qualidade (LTX 2.5 22B)
 ├── migrar_imagens_firebase.py    # Script utilitário de migração de imagens Base64 para Firebase Storage
 ├── sincronizar_banco.py          # Sincronização bidirecional SQLite local <-> Turso Cloud
 ├── test_app.py                   # Suíte de testes unitários do app principal

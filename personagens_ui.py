@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 import streamlit as st
 
 import database
+import edicao_dia_carousel
 import personagens_service
 import storage_service
 
@@ -277,6 +278,31 @@ def renderizar_pagina_personagens(
     # =================================================================
     with tab_descobrir:
         opcoes_hq = _carregar_hqs_para_combo()
+
+        hq_carrossel = edicao_dia_carousel.renderizar_carrossel_edicao_dia(
+            key_prefix="personagens",
+            label_acao="👥 Personagens",
+            subtitulo="Clique em uma das 5 edições para identificar automaticamente seus personagens.",
+        )
+        if hq_carrossel is not None:
+            cid = int(hq_carrossel["id"])
+            ctit = str(hq_carrossel.get("titulo") or "")
+            for lbl_k, obj_v in opcoes_hq.items():
+                if int(obj_v["id"]) == cid:
+                    st.session_state["pers_hq_picker"] = lbl_k
+                    break
+            st.session_state["pers_ultimo_hq_id"] = cid
+            st.session_state["pers_ficha_ativa"] = None
+            with st.spinner(f"Identificando personagens de '{ctit}'..."):
+                encontrados_c = personagens_service.extrair_personagens_da_hq(
+                    hq_carrossel,
+                    modelo=modelo_ativo,
+                )
+            st.session_state["pers_extraidos_por_hq"][cid] = encontrados_c
+            if not encontrados_c:
+                st.toast(f"Nenhum personagem identificado automaticamente em '{ctit}'.", icon="⚠️")
+            st.rerun()
+
         if not opcoes_hq:
             st.info("Seu catálogo de HQs está vazio. Cadastre uma HQ primeiro ou use a aba de CRUD para cadastro manual.")
         else:

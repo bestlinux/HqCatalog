@@ -21,16 +21,32 @@ from typing import Any, Callable, Dict, List, Optional
 import streamlit as st
 
 import database
+import edicao_dia_carousel
 import sinopses_service
 
 
-def _carregar_hqs_para_combo() -> Dict[str, Dict[str, Any]]:
-    """Monta o dicionário de opções do combobox 'HQ do Acervo:', priorizando 'Em Leitura'."""
+def _carregar_hqs_para_combo(excluir_ja_cadastradas: bool = True) -> Dict[str, Dict[str, Any]]:
+    """
+    Monta o dicionário de opções do combobox 'HQ do Acervo:', priorizando 'Em Leitura'.
+    Quando excluir_ja_cadastradas=True, oculta HQs que já possuem sinopse salva.
+    """
     df_hqs = database.listar_todas_hqs()
     if df_hqs is None or getattr(df_hqs, "empty", True):
         return {}
 
+    ids_com_sinopse = set()
+    if excluir_ja_cadastradas:
+        try:
+            for s in database.listar_sinopses_hqs() or []:
+                if s.get("hq_id") is not None:
+                    ids_com_sinopse.add(int(s["hq_id"]))
+        except Exception:
+            ids_com_sinopse = set()
+
     registros = df_hqs.to_dict(orient="records")
+    if ids_com_sinopse:
+        registros = [r for r in registros if int(r["id"]) not in ids_com_sinopse]
+
     registros.sort(
         key=lambda r: (
             0 if str(r.get("lido") or "").strip().lower() == "lendo" else 1,
@@ -287,9 +303,54 @@ def renderizar_pagina_sinopses(
     # ABA 1: IDENTIFICAR SINOPSE POR HQ
     # =================================================================
     with tab_identificar:
-        opcoes_hq = _carregar_hqs_para_combo()
+        opcoes_hq = _carregar_hqs_para_combo(excluir_ja_cadastradas=True)
+
+        ids_com_sinopse = set()
+        try:
+            for s in database.listar_sinopses_hqs() or []:
+                if s.get("hq_id") is not None:
+                    ids_com_sinopse.add(int(s["hq_id"]))
+        except Exception:
+            ids_com_sinopse = set()
+
+        hq_carrossel = edicao_dia_carousel.renderizar_carrossel_edicao_dia(
+            key_prefix="sinopse",
+            label_acao="📝 Sinopse",
+            subtitulo="Clique em uma das 5 edições para identificar automaticamente sua sinopse e ficha técnica.",
+            excluir_ids=ids_com_sinopse,
+        )
+        if hq_carrossel is not None:
+            cid = int(hq_carrossel["id"])
+            ctit = str(hq_carrossel.get("titulo") or "")
+            ced = str(hq_carrossel.get("edicao") or "")
+            for lbl_k, obj_v in opcoes_hq.items():
+                if int(obj_v["id"]) == cid:
+                    st.session_state["sin_hq_picker"] = lbl_k
+                    break
+            st.session_state["sin_ultimo_hq_id"] = cid
+            ja_c = database.buscar_sinopse_por_hq_id(cid)
+            if ja_c:
+                st.session_state["sin_ficha_ativa"] = dict(ja_c)
+                st.toast(f"Sinopse de '{ctit}' carregada do banco (0 tokens gastos).")
+            else:
+                rotulo_c = f"{ctit} — {ced}" if ced else ctit
+                with st.spinner(f"Buscando sinopse e ficha técnica de '{rotulo_c}' (Google/IA)..."):
+                    ficha_c = sinopses_service.buscar_sinopse_hq_online(
+                        hq_carrossel,
+                        modelo=modelo_ativo,
+                    )
+                st.session_state["sin_ficha_ativa"] = ficha_c
+            st.rerun()
+
         if not opcoes_hq:
-            st.info("Seu catálogo de HQs está vazio. Cadastre uma HQ primeiro ou use a aba de CRUD para cadastro manual.")
+            df_total = database.listar_todas_hqs()
+            if df_total is not None and not getattr(df_total, "empty", True):
+                st.success(
+                    "✅ Todas as HQs do seu acervo já possuem sinopse cadastrada! "
+                    "Consulte ou edite na aba **Sinopses cadastradas (CRUD)**."
+                )
+            else:
+                st.info("Seu catálogo de HQs está vazio. Cadastre uma HQ primeiro ou use a aba de CRUD para cadastro manual.")
         else:
             col_sel, col_btn_id = st.columns([3.2, 1.4], vertical_alignment="bottom")
             with col_sel:

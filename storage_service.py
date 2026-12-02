@@ -246,6 +246,45 @@ def upload_imagem(
     return _montar_url_firebase(bucket.name, blob_path, token)
 
 
+def upload_video(
+    video_bytes: bytes,
+    pasta: str = "videos",
+    nome_arquivo: Optional[str] = None,
+    content_type: str = "video/mp4",
+    cache_control: str = "public, max-age=31536000",
+) -> Optional[str]:
+    """
+    Faz upload de um vídeo MP4 para o Firebase Storage e retorna a URL permanente com token.
+    Retorna None se o Storage não estiver habilitado.
+    """
+    if not storage_habilitado() or not video_bytes:
+        return None
+
+    sha = hashlib.sha256(video_bytes).hexdigest()[:16]
+    pasta_limpa = "/".join(
+        seg for seg in (_limpar_segmento_caminho(p) for p in str(pasta or "videos").split("/")) if seg
+    ) or "videos"
+
+    if nome_arquivo:
+        base_nome = _limpar_segmento_caminho(os.path.splitext(nome_arquivo)[0])
+        filename = f"{base_nome}_{sha[:8]}.mp4" if base_nome else f"{sha}.mp4"
+    else:
+        filename = f"{sha}.mp4"
+
+    blob_path = f"{pasta_limpa}/{filename}"
+    bucket = obter_bucket()
+    if bucket is None:
+        return None
+
+    token = str(uuid.uuid4())
+    blob = bucket.blob(blob_path)
+    blob.cache_control = cache_control
+    blob.metadata = {"firebaseStorageDownloadTokens": token}
+    blob.upload_from_string(video_bytes, content_type=content_type)
+
+    return _montar_url_firebase(bucket.name, blob_path, token)
+
+
 def garantir_url_imagem(
     valor: Any,
     pasta: str = "capas",

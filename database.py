@@ -461,6 +461,7 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
         capa TEXT DEFAULT '',
         resenha TEXT DEFAULT '',
         resumo TEXT DEFAULT '',
+        video_url TEXT DEFAULT '',
         criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     """
@@ -525,7 +526,8 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 ("capa", "TEXT DEFAULT ''"),
                 ("resenha", "TEXT DEFAULT ''"),
                 ("resumo", "TEXT DEFAULT ''"),
-                ("link_edicao", "TEXT DEFAULT ''")
+                ("link_edicao", "TEXT DEFAULT ''"),
+                ("video_url", "TEXT DEFAULT ''")
             ]
             for col_nome, col_tipo in colunas_turso:
                 batch_stmts.append((f"ALTER TABLE hqs ADD COLUMN {col_nome} {col_tipo}", []))
@@ -581,6 +583,8 @@ def init_db(db_path: str = DB_DEFAULT_PATH, force: bool = False) -> None:
                 cursor.execute("ALTER TABLE hqs ADD COLUMN resumo TEXT DEFAULT ''")
             if "link_edicao" not in columns:
                 cursor.execute("ALTER TABLE hqs ADD COLUMN link_edicao TEXT DEFAULT ''")
+            if "video_url" not in columns:
+                cursor.execute("ALTER TABLE hqs ADD COLUMN video_url TEXT DEFAULT ''")
             cursor.execute("PRAGMA table_info(corpus_obras)")
             cn_cols = [row["name"] for row in cursor.fetchall()]
             if "texto_ancorado_b64" not in cn_cols:
@@ -1894,7 +1898,7 @@ def atualizar_prateleira_em_massa(hq_ids: List[int], nova_prateleira: str, db_pa
 
 def obter_hq_por_id(hq_id: int, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict[str, Any]]:
     """Busca os dados de uma HQ específica pelo seu ID."""
-    sql = "SELECT id, capa, titulo, edicao, editora, genero, escritor, ilustrador, prateleira, lido, avaliacao, valor, estado_conservacao, resumo, resenha, criado_em FROM hqs WHERE id = ?"
+    sql = "SELECT id, capa, titulo, edicao, editora, genero, escritor, ilustrador, prateleira, lido, avaliacao, valor, estado_conservacao, resumo, resenha, video_url, criado_em FROM hqs WHERE id = ?"
     if is_using_turso() and db_path == DB_DEFAULT_PATH:
         try:
             res = executar_turso_query(sql, [hq_id])
@@ -1912,6 +1916,57 @@ def obter_hq_por_id(hq_id: int, db_path: str = DB_DEFAULT_PATH) -> Optional[Dict
             if row:
                 return dict(row)
             return None
+        finally:
+            conn.close()
+
+
+def atualizar_video_hq(hq_id: int, video_url: str, db_path: str = DB_DEFAULT_PATH) -> bool:
+    """Atualiza a URL do vídeo animado (Firebase Storage ou caminho local) vinculado a uma HQ."""
+    sql = "UPDATE hqs SET video_url = ? WHERE id = ?"
+    valor = (video_url or "").strip()
+    if is_using_turso() and db_path == DB_DEFAULT_PATH:
+        try:
+            executar_turso_query(sql, [valor, int(hq_id)])
+            return True
+        except Exception as e:
+            print(f"Erro ao atualizar video_url no Turso: {e}")
+            return False
+    else:
+        conn = get_sqlite_connection(db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(sql, (valor, int(hq_id)))
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
+
+
+def listar_hqs_com_video(filtro_texto: str = "", db_path: str = DB_DEFAULT_PATH) -> List[Dict[str, Any]]:
+    """Lista todas as HQs que possuem vídeo animado salvo (video_url preenchido)."""
+    where = ["video_url IS NOT NULL AND TRIM(video_url) != ''"]
+    params: List[Any] = []
+    if (filtro_texto or "").strip():
+        like = f"%{filtro_texto.strip()}%"
+        where.append("(titulo LIKE ? OR edicao LIKE ? OR editora LIKE ?)")
+        params.extend([like, like, like])
+    sql = (
+        "SELECT id, capa, titulo, edicao, editora, genero, escritor, ilustrador, "
+        "prateleira, lido, avaliacao, resumo, resenha, video_url, criado_em "
+        f"FROM hqs WHERE {' AND '.join(where)} ORDER BY id DESC"
+    )
+    if is_using_turso() and db_path == DB_DEFAULT_PATH:
+        try:
+            res = executar_turso_query(sql, params)
+            return [dict(zip(res.columns, row)) for row in res.rows]
+        except Exception:
+            return []
+    else:
+        conn = get_sqlite_connection(db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute(sql, params)
+            return [dict(r) for r in cursor.fetchall()]
         finally:
             conn.close()
 

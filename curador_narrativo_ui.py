@@ -19,6 +19,7 @@ import streamlit as st
 import cache_manager
 import corpus_loader
 import database
+import edicao_dia_carousel
 import narrative_curator
 
 
@@ -486,6 +487,28 @@ def renderizar_pagina_curador_narrativo(
         if not caches_lista:
             st.warning("Crie primeiro uma biblioteca filosófica na aba **1. Biblioteca & Cache**.")
         else:
+            disparar_via_carrossel = False
+            hq_carrossel_cn = edicao_dia_carousel.renderizar_carrossel_edicao_dia(
+                key_prefix="curador_narrativo",
+                label_acao="✨ Gerar Guia",
+                subtitulo="Clique em uma das 5 edições para selecioná-la e gerar o Guia de Leitura Comentado com a biblioteca filosófica ativa.",
+            )
+            if hq_carrossel_cn is not None:
+                cid_cn = int(hq_carrossel_cn["id"])
+                modo_cat_lbl = "📖 Selecionar do meu HqCatalog (prioriza 'Em Leitura')"
+                st.session_state["cn_modo_origem_hq"] = modo_cat_lbl
+                ids_lendo_tmp = {int(h["id"]) for h in database.obter_hqs_em_leitura()}
+                ed_cn = hq_carrossel_cn.get("edicao") or "Vol. Único"
+                tit_cn = hq_carrossel_cn.get("titulo", "")
+                if cid_cn in ids_lendo_tmp:
+                    st.session_state["cn_hq_picker"] = f"📖 [LENDO] #{cid_cn} — {tit_cn} ({ed_cn})"
+                else:
+                    st.session_state["cn_hq_picker"] = f"📚 #{cid_cn} — {tit_cn} ({ed_cn})"
+                st.session_state["cn_ultima_selecao_hq"] = (modo_cat_lbl, cid_cn)
+                st.session_state["cn_recorte_input"] = str(hq_carrossel_cn.get("edicao") or "")
+                st.session_state["cn_contexto_extra"] = str(hq_carrossel_cn.get("resumo") or "")
+                disparar_via_carrossel = True
+
             mapa_bibs = {
                 f"#{c['id']} — {c['nome_biblioteca']} ({_badge_status_cache(c)})": int(c["id"])
                 for c in caches_lista
@@ -596,7 +619,7 @@ def renderizar_pagina_curador_narrativo(
                 key="cn_contexto_extra",
             )
 
-            if st.button("✨ Gerar Guia de Leitura Comentado", type="primary", use_container_width=True, key="cn_btn_gerar"):
+            if st.button("✨ Gerar Guia de Leitura Comentado", type="primary", use_container_width=True, key="cn_btn_gerar") or disparar_via_carrossel:
                 if not obra_ficcao_val.strip():
                     st.warning("Informe ou selecione uma obra de ficção.")
                 else:

@@ -31,9 +31,12 @@ import jev_engine
 import curador_narrativo_ui
 import personagens_ui
 import sinopses_ui
+import animar_capa_ui
+import edicao_dia_carousel
 import storage_service
 import gemini_usage_tracker
 import ui_theme
+import comfyui_service
 
 DEFAULT_NO_COVER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "No_Image_Available.jpg")
 _DEFAULT_NO_COVER_B64_CACHE: Optional[str] = None
@@ -2129,6 +2132,256 @@ def dialog_resenha(id_padrao: Optional[int] = None):
         if st.button("❌ Fechar", key="dlg_btn_close_res_empty", use_container_width=True):
             st.rerun()
 
+@st.dialog("🎬 Animar Capa da HQ (ComfyUI Local)", width="large")
+def dialog_animar_capa(id_padrao: Optional[int] = None):
+    val_id = int(id_padrao) if id_padrao and id_padrao > 0 else 1
+    id_alvo = st.number_input(
+        "Informe o ID da HQ:",
+        min_value=1,
+        step=1,
+        value=val_id,
+        key=f"dlg_input_animar_id_{id_padrao or 'padrao'}",
+    )
+    hq = database.obter_hq_por_id(int(id_alvo))
+    if not hq:
+        st.info(f"Nenhum quadrinho com o ID #{id_alvo} foi encontrado.")
+        if st.button("❌ Fechar", key="dlg_btn_close_anim_empty", use_container_width=True):
+            st.rerun()
+        return
+
+    tit_hq = hq.get("titulo") or "Sem título"
+    ed_hq = hq.get("edicao") or ""
+    ed_str = f" ({ed_hq})" if ed_hq else ""
+    edit_hq = hq.get("editora") or ""
+    edit_str = f" | {edit_hq}" if edit_hq else ""
+    st.markdown(f"📖 **HQ Selecionada:** **{tit_hq}**{ed_str}{edit_str} `(ID #{int(id_alvo)})`")
+
+    capa_val = (hq.get("capa") or "").strip()
+    sinopse_txt = (hq.get("resumo") or "").strip()
+    resenha_txt = (hq.get("resenha") or "").strip()
+    video_salvo_url = (hq.get("video_url") or "").strip()
+
+    # Status do ComfyUI local
+    online, info_comfy = comfyui_service.comfyui_online(timeout=1.5)
+    if online:
+        gpu_curta = str(info_comfy.get("gpu", "GPU")).split(":")[0]
+        if "NVIDIA" in str(info_comfy.get("gpu", "")):
+            gpu_curta = str(info_comfy.get("gpu", "")).split("cuda:0 ")[-1].split(" :")[0]
+        st.success(
+            f"🟢 **ComfyUI Local Online** (`{info_comfy.get('url')}`) · "
+            f"{gpu_curta} · VRAM livre: `{info_comfy.get('vram_free_gb')} GB`",
+        )
+    else:
+        st.warning(
+            f"🔴 **ComfyUI Local Offline** (`{info_comfy.get('url')}`). "
+            "Abra o ComfyUI Desktop no seu computador para gerar novas animações (custo zero de tokens de vídeo)."
+        )
+
+    # Se já existe vídeo salvo na HQ, exibe logo no topo
+    if video_salvo_url:
+        with st.expander("🎞️ Animação Salva nesta HQ", expanded=True):
+            if video_salvo_url.startswith("http") or os.path.isfile(video_salvo_url):
+                st.video(video_salvo_url)
+            else:
+                st.caption(f"Referência salva: `{video_salvo_url}`")
+            if st.button("🗑️ Remover Vídeo Salvo", key=f"dlg_btn_del_vid_{id_alvo}"):
+                if video_salvo_url.startswith("http"):
+                    storage_service.deletar_imagem_por_url(video_salvo_url)
+                elif os.path.isfile(video_salvo_url):
+                    try:
+                        os.remove(video_salvo_url)
+                    except Exception:
+                        pass
+                database.atualizar_video_hq(int(id_alvo), "")
+                st.success("Vídeo removido da HQ.")
+                st.rerun()
+
+    col_capa, col_ctx = st.columns([1, 2])
+    capa_bytes = comfyui_service.carregar_imagem_capa_bytes(capa_val) if capa_val else None
+
+    with col_capa:
+        if capa_bytes:
+            st.image(capa_bytes, caption="Capa (First Frame)", use_container_width=True)
+        else:
+            st.warning("Esta HQ ainda não possui capa cadastrada. Cadastre uma capa primeiro.")
+
+    with col_ctx:
+        st.markdown("##### 📝 Contexto disponível para a animação")
+        usar_sinopse = st.checkbox(
+            f"Usar Sinopse / Resumo ({len(sinopse_txt)} caracteres)" if sinopse_txt else "Sinopse / Resumo (vazio)",
+            value=bool(sinopse_txt),
+            disabled=not bool(sinopse_txt),
+            key=f"dlg_anim_chk_sin_{id_alvo}",
+        )
+        usar_resenha = st.checkbox(
+            f"Usar sua Resenha ({len(resenha_txt)} caracteres)" if resenha_txt else "Sua Resenha (vazia)",
+            value=bool(resenha_txt),
+            disabled=not bool(resenha_txt),
+            key=f"dlg_anim_chk_res_{id_alvo}",
+        )
+
+        col_dur, col_mod, col_seed = st.columns(3)
+        with col_dur:
+            duracao_s = st.selectbox(
+                "Duração:",
+                options=[4, 6, 10],
+                index=0,
+                format_func=lambda s: f"{s}s (~{'15–34s' if s == 4 else '25–35s' if s == 6 else '43s'})",
+                key=f"dlg_anim_dur_{id_alvo}",
+            )
+        with col_mod:
+            wfs = comfyui_service.workflows_disponiveis()
+            opcoes_modo = ["rapido"] + (["alta_qualidade"] if wfs.get("alta_qualidade") else [])
+            modo_motor = st.selectbox(
+                "Motor Local:",
+                options=opcoes_modo,
+                format_func=lambda m: "⚡ Rápido (LTX 2B)" if m == "rapido" else "🎞️ Alta Qualidade (LTX 2.5)",
+                key=f"dlg_anim_modo_{id_alvo}",
+            )
+        with col_seed:
+            seed_val = st.number_input(
+                "Seed (0 = aleatória):",
+                min_value=0,
+                step=1,
+                value=0,
+                key=f"dlg_anim_seed_{id_alvo}",
+            )
+
+        prompt_key = f"dlg_anim_prompt_txt_{id_alvo}"
+        if prompt_key not in st.session_state:
+            st.session_state[prompt_key] = ""
+
+        if st.button(
+            "✨ Gerar Prompt pela Capa + Resumo/Resenha (Gemini)",
+            use_container_width=True,
+            disabled=not bool(capa_bytes),
+            key=f"dlg_anim_btn_prompt_{id_alvo}",
+            help="Usa apenas texto/visão do Gemini para criar o prompt visual em inglês; o vídeo roda 100% local no ComfyUI.",
+        ):
+            with st.spinner("Analisando capa, sinopse e resenha com o Gemini..."):
+                try:
+                    prompt_gerado = gemini_service.gerar_prompt_animacao_capa(
+                        imagem_bytes=capa_bytes,
+                        titulo=tit_hq,
+                        sinopse=sinopse_txt if usar_sinopse else "",
+                        resenha=resenha_txt if usar_resenha else "",
+                        escritor=hq.get("escritor") or "",
+                        ilustrador=hq.get("ilustrador") or "",
+                        genero=hq.get("genero") or "",
+                        duracao_s=int(duracao_s),
+                        api_key=st.session_state.get("gemini_api_key") or os.getenv("GEMINI_API_KEY"),
+                    )
+                    if prompt_gerado:
+                        st.session_state[prompt_key] = prompt_gerado
+                        st.toast("Prompt cinematográfico gerado! Você pode editá-lo antes de animar.", icon="✨")
+                    else:
+                        st.warning("O Gemini retornou um prompt vazio. Tente novamente.")
+                except Exception as exc:
+                    st.error(f"Erro ao gerar prompt com Gemini: {exc}")
+
+    prompt_final = st.text_area(
+        "Prompt visual para animação (em inglês — editável):",
+        height=130,
+        key=prompt_key,
+        placeholder="Clique em '✨ Gerar Prompt pela Capa + Resumo/Resenha' acima ou escreva/cole seu prompt visual em inglês...",
+    )
+
+    vid_bytes_key = f"dlg_anim_mp4_bytes_{id_alvo}"
+    vid_meta_key = f"dlg_anim_mp4_meta_{id_alvo}"
+
+    col_gen, col_close = st.columns([2, 1])
+    with col_gen:
+        if st.button(
+            "🎬 Gerar Animação Local (0 tokens de vídeo)",
+            type="primary",
+            use_container_width=True,
+            disabled=not (online and bool(capa_bytes) and bool((prompt_final or "").strip())),
+            key=f"dlg_anim_btn_run_{id_alvo}",
+        ):
+            prog = st.progress(0.0, text="Iniciando ComfyUI local...")
+            status_box = st.empty()
+
+            def _on_progress(pct: float, msg: str):
+                prog.progress(min(max(float(pct), 0.0), 1.0), text=msg)
+                status_box.caption(msg)
+
+            try:
+                mp4_bytes, meta = comfyui_service.gerar_video_capa(
+                    imagem_bytes=capa_bytes,
+                    prompt=prompt_final,
+                    duracao_s=int(duracao_s),
+                    seed=int(seed_val) if int(seed_val) > 0 else None,
+                    modo=modo_motor,
+                    progress_callback=_on_progress,
+                )
+                st.session_state[vid_bytes_key] = mp4_bytes
+                st.session_state[vid_meta_key] = meta
+                status_box.success(
+                    f"✅ Animação concluída em **{meta['tempo_geracao_s']:.1f}s** "
+                    f"({meta['tamanho_mb']} MB · Seed `{meta['seed']}`)"
+                )
+            except Exception as exc:
+                prog.empty()
+                st.error(f"Falha ao gerar vídeo no ComfyUI: {exc}")
+
+    with col_close:
+        if st.button("❌ Fechar", key=f"dlg_anim_btn_close_{id_alvo}", use_container_width=True):
+            st.rerun()
+
+    # Prévia do vídeo recém-gerado + ações de salvar/baixar
+    if st.session_state.get(vid_bytes_key):
+        mp4_atual = st.session_state[vid_bytes_key]
+        meta_atual = st.session_state.get(vid_meta_key) or {}
+        st.markdown("---")
+        st.markdown("##### ▶️ Prévia da Animação Gerada")
+        st.video(mp4_atual)
+        if meta_atual:
+            st.caption(
+                f"⏱️ Gerado em {meta_atual.get('tempo_geracao_s', '?')}s · "
+                f"📦 {meta_atual.get('tamanho_mb', '?')} MB · "
+                f"🎲 Seed: `{meta_atual.get('seed', '?')}`"
+            )
+
+        col_sv, col_dl = st.columns(2)
+        with col_sv:
+            if st.button("💾 Salvar Vídeo na HQ", type="primary", use_container_width=True, key=f"dlg_anim_btn_save_{id_alvo}"):
+                with st.spinner("Salvando animação na HQ..."):
+                    url_salva = None
+                    if storage_service.storage_habilitado():
+                        url_salva = storage_service.upload_video(
+                            mp4_atual,
+                            pasta="videos",
+                            nome_arquivo=f"hq_{int(id_alvo)}",
+                        )
+                    if not url_salva:
+                        # Fallback local caso Firebase Storage não esteja configurado
+                        pasta_local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "videos_locais")
+                        os.makedirs(pasta_local, exist_ok=True)
+                        caminho_local = os.path.join(pasta_local, f"hq_{int(id_alvo)}.mp4")
+                        with open(caminho_local, "wb") as fv:
+                            fv.write(mp4_atual)
+                        url_salva = caminho_local
+
+                    if database.atualizar_video_hq(int(id_alvo), url_salva):
+                        st.success("🎉 Vídeo salvo e vinculado à HQ com sucesso!")
+                        st.session_state.pop(vid_bytes_key, None)
+                        st.session_state.pop(vid_meta_key, None)
+                        st.rerun()
+                    else:
+                        st.error("Não foi possível atualizar a URL do vídeo no banco de dados.")
+
+        with col_dl:
+            nome_dl = re.sub(r"[^a-zA-Z0-9_-]+", "_", tit_hq).strip("_") or f"hq_{int(id_alvo)}"
+            st.download_button(
+                "⬇️ Baixar MP4",
+                data=mp4_atual,
+                file_name=f"{nome_dl}_{duracao_s}s.mp4",
+                mime="video/mp4",
+                use_container_width=True,
+                key=f"dlg_anim_btn_dl_{id_alvo}",
+            )
+
+
 @st.dialog("⭐ Avaliar HQ")
 def dialog_avaliar_hq(id_padrao: Optional[int] = None):
     val_id = int(id_padrao) if id_padrao and id_padrao > 0 else 1
@@ -2374,6 +2627,7 @@ with st.sidebar:
     _item_nav("🗂️  Prateleiras", "editar_prateleiras", "nav_btn_prateleiras", "Gerenciar e renomear prateleiras")
     _item_nav("👥  Personagens", "personagens", "nav_btn_personagens", "Descobrir, consultar fichas e gerenciar personagens das suas HQs")
     _item_nav("📝  Sinopse", "sinopses", "nav_btn_sinopses", "Identificar, consultar e gerenciar sinopses e fichas técnicas das suas HQs")
+    _item_nav("🎬  Animar Capa", "animar_capa", "nav_btn_animar_capa", "Animar capas localmente com ComfyUI (modo híbrido) e ver animações cadastradas")
     _item_nav("🛒  Radar e desejos", "radar_precos", "nav_btn_radar_precos", "Radar de preços em lojas e lista de desejos")
 
     # Grupo 2: Curadoria e IA
@@ -2889,7 +3143,7 @@ def renderizar_pagina_em_leitura():
 
                 st.markdown("")
 
-                col_b1, col_b2, col_b3, col_b4, col_b5, col_b6 = st.columns([1.6, 1.4, 1.2, 1.2, 1.1, 1.1])
+                col_b1, col_b2, col_b3, col_b4, col_b5, col_b6, col_b7 = st.columns([1.5, 1.3, 1.2, 1.1, 1.1, 1.0, 1.0])
                 with col_b1:
                     if st.button("✅ Concluir (Lido)", key=f"btn_concluir_lendo_{hq_id}_{idx}", use_container_width=True, type="primary", help="Marcar esta HQ como 'Lido'"):
                         database.definir_status_leitura(hq_id, "Lido")
@@ -2901,15 +3155,18 @@ def renderizar_pagina_em_leitura():
                         st.session_state["pagina_atual"] = "storyteller"
                         st.rerun()
                 with col_b3:
+                    if st.button("🎬 Animar", key=f"btn_animar_lendo_{hq_id}_{idx}", use_container_width=True, help="Animar capa localmente com ComfyUI (0 tokens de vídeo)"):
+                        dialog_animar_capa(hq_id)
+                with col_b4:
                     if st.button("⭐ Avaliar", key=f"btn_avaliar_lendo_{hq_id}_{idx}", use_container_width=True, help="Avaliar com nota de 0 a 5 estrelas"):
                         dialog_avaliar_hq(hq_id)
-                with col_b4:
+                with col_b5:
                     if st.button("✍️ Resenha", key=f"btn_resenha_lendo_{hq_id}_{idx}", use_container_width=True, help="Escrever ou ler resenha pessoal"):
                         dialog_resenha(hq_id)
-                with col_b5:
+                with col_b6:
                     if st.button("✏️ Editar", key=f"btn_editar_lendo_{hq_id}_{idx}", use_container_width=True, help="Editar informações desta HQ"):
                         dialog_editar_hq(hq_id)
-                with col_b6:
+                with col_b7:
                     if st.button("⏳ Pausar", key=f"btn_pausar_lendo_{hq_id}_{idx}", use_container_width=True, help="Mudar status para 'Não Lido'"):
                         database.definir_status_leitura(hq_id, "Não Lido")
                         st.info(f"Status de **'{hq_item['titulo']}'** alterado para 'Não Lido'.")
@@ -4693,7 +4950,7 @@ def renderizar_listagem_catalogo_att_manual():
                     st.caption("💡 **Dicas:** Dê 2 cliques para editar, marque o CheckBox para carregar o ID na Atualização Manual ou realizar ações em lote.")
 
             st.markdown("##### 🛠️ Ações Rápidas no Inventário")
-            col_act_edit, col_act_capa, col_act_resenha, col_act_rate, col_act_toggle, col_act_del = st.columns(6)
+            col_act_edit, col_act_capa, col_act_anim, col_act_resenha, col_act_rate, col_act_toggle, col_act_del = st.columns(7)
 
             with col_act_edit:
                 if st.button("✏️ Editar HQ", use_container_width=True, help="Abrir formulário de edição por ID", key="btn_q_edit_att_man"):
@@ -4702,6 +4959,10 @@ def renderizar_listagem_catalogo_att_manual():
             with col_act_capa:
                 if st.button("📷 Cadastrar Capa", use_container_width=True, help="Fotografar ou enviar capa por ID", key="btn_q_capa_att_man"):
                     dialog_cadastrar_capa()
+
+            with col_act_anim:
+                if st.button("🎬 Animar Capa", use_container_width=True, help="Gerar vídeo local da capa via ComfyUI", key="btn_q_anim_att_man"):
+                    dialog_animar_capa()
 
             with col_act_resenha:
                 if st.button("✍️ Resenha", use_container_width=True, help="Escrever ou ler resenha por ID", key="btn_q_resenha_att_man"):
@@ -6851,6 +7112,13 @@ if st.query_params.get("pagina") == "sinopses" or st.session_state.get("pagina_a
     )
     st.stop()
 
+if st.query_params.get("pagina") == "animar_capa" or st.session_state.get("pagina_atual") == "animar_capa":
+    animar_capa_ui.renderizar_pagina_animar_capa(
+        voltar_callback=voltar_ao_catalogo,
+        resolver_modelo_callback=resolver_modelo,
+    )
+    st.stop()
+
 
 # -------------------------------------------------------------
 # CABEÇALHO PRINCIPAL
@@ -6861,8 +7129,18 @@ st.caption(
 )
 
 # -------------------------------------------------------------
-# DESTAQUE: EDIÇÃO DO DIA
+# DESTAQUE: EDIÇÃO DO DIA (CARROSSEL DE 5 EDIÇÕES PRIORIZANDO SEM CAPA)
 # -------------------------------------------------------------
+hq_carrossel_cat = edicao_dia_carousel.renderizar_carrossel_edicao_dia(
+    key_prefix="catalogo",
+    label_acao="📖 Selecionar",
+    subtitulo="Priorizando edições ainda sem capa. Clique em uma HQ para abri-la no destaque abaixo.",
+    priorizar_sem_capa=True,
+)
+if hq_carrossel_cat is not None:
+    st.session_state["edicao_do_dia_id"] = int(hq_carrossel_cat["id"])
+    st.rerun()
+
 st.markdown("### Edição do dia")
 
 # Gerenciamento da Edição do Dia na sessão e no banco
@@ -6950,7 +7228,7 @@ if hq_dia:
                 dialog_link_manual(int(hq_dia["id"]))
 
             # Barra enxuta de ações: 1 CTA primário + 2 ações rápidas + 1 popover de gerenciamento
-            col_b1, col_b2, col_b3, col_b4 = st.columns([1.3, 1.1, 1.1, 1.2])
+            col_b1, col_b2, col_b3, col_b4 = st.columns([1.2, 1.45, 1.05, 1.2])
             is_lido = str(hq_dia.get("lido", "")).strip().lower() == "lido"
             with col_b1:
                 btn_lido_label = "Marcar não lido" if is_lido else "Marcar como lido"
@@ -6960,10 +7238,9 @@ if hq_dia:
                     st.toast(f"Status atualizado para '{novo_status_dia}'.")
                     st.rerun()
             with col_b2:
-                if st.button("Storyteller", key="btn_story_dia", use_container_width=True, help="Aquecimento narrativo com narração por voz de IA"):
-                    st.session_state["storyteller_hq_id"] = int(hq_dia["id"])
-                    st.session_state["pagina_atual"] = "storyteller"
-                    st.rerun()
+                if st.button("Atualizar via link manual", key="btn_link_manual_dia_top", use_container_width=True, help="Atualizar metadados e capa via link do Guia dos Quadrinhos"):
+                    st.session_state[f"abrir_modal_link_manual_{int(hq_dia['id'])}"] = True
+                    dialog_link_manual(int(hq_dia["id"]))
             with col_b3:
                 if st.button("Sortear outra", key="btn_sortear_outra_dia", use_container_width=True, help="Sortear outro quadrinho da coleção"):
                     old_id_dia = int(hq_dia["id"])
@@ -6993,9 +7270,10 @@ if hq_dia:
                         dialog_buscar_capa(int(hq_dia["id"]))
                     if st.button("Buscar preço online", key="btn_buscar_preco_capa_dia", use_container_width=True):
                         dialog_buscar_preco(int(hq_dia["id"]))
-                    if st.button("Atualizar via link manual", key="btn_link_manual_dia", use_container_width=True):
-                        st.session_state[f"abrir_modal_link_manual_{int(hq_dia['id'])}"] = True
-                        dialog_link_manual(int(hq_dia["id"]))
+                    if st.button("Storyteller", key="btn_story_dia", use_container_width=True, help="Aquecimento narrativo com narração por voz de IA"):
+                        st.session_state["storyteller_hq_id"] = int(hq_dia["id"])
+                        st.session_state["pagina_atual"] = "storyteller"
+                        st.rerun()
                     st.divider()
                     if st.button("Excluir HQ", key="btn_excluir_hq_dia", use_container_width=True):
                         dialog_excluir_hq(int(hq_dia["id"]))
@@ -7381,7 +7659,7 @@ with st.expander("Inventário completo", expanded=True):
                 st.caption("💡 **Dicas:** Dê 2 cliques para editar, use os CheckBoxes para ações em lote ou o botão **➕** no rodapé do grid para adicionar novos quadrinhos.")
 
         st.markdown("##### 🛠️ Ações Rápidas no Inventário")
-        col_act_edit, col_act_capa, col_act_resenha, col_act_rate, col_act_toggle, col_act_del = st.columns(6)
+        col_act_edit, col_act_capa, col_act_anim, col_act_resenha, col_act_rate, col_act_toggle, col_act_del = st.columns(7)
 
         with col_act_edit:
             if st.button("✏️ Editar HQ", use_container_width=True, help="Abrir formulário de edição por ID"):
@@ -7390,6 +7668,10 @@ with st.expander("Inventário completo", expanded=True):
         with col_act_capa:
             if st.button("📷 Cadastrar Capa", use_container_width=True, help="Fotografar ou enviar capa por ID"):
                 dialog_cadastrar_capa()
+
+        with col_act_anim:
+            if st.button("🎬 Animar Capa", use_container_width=True, help="Gerar vídeo local da capa via ComfyUI"):
+                dialog_animar_capa()
 
         with col_act_resenha:
             if st.button("✍️ Resenha", use_container_width=True, help="Escrever ou ler resenha por ID"):
