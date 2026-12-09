@@ -473,9 +473,8 @@ def renderizar_pagina_personagens(
                             else:
                                 novo_id = database.salvar_personagem(ficha_ativa)
                                 st.toast(f"Personagem '{nome_salvo}' salvo (#{novo_id})! Pronto para o próximo.")
-                            # Limpa completamente a tela (ficha ativa + lista de personagens encontrados)
+                            # Fecha apenas a ficha ativa, mantendo a lista de personagens encontrados da HQ
                             st.session_state["pers_ficha_ativa"] = None
-                            st.session_state["pers_extraidos_por_hq"] = {}
                             st.rerun()
                     with c_reb:
                         if st.button(

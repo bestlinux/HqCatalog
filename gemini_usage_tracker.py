@@ -21,7 +21,20 @@ _PRECOS_POR_MILHAO: Dict[str, Tuple[float, float, float]] = {
     "flash": (0.30, 2.50, 0.075),
     "pro": (1.25, 10.00, 0.3125),
 }
-_PRECO_POR_IMAGEM_USD = 0.039
+_PRECO_POR_IMAGEM_USD = 0.0336
+
+
+def _obter_preco_imagem_usd(modelo: str) -> float:
+    m = str(modelo or "").lower()
+    if "nano-banana-2.1" in m or "flash-lite-image" in m:
+        return 0.0336
+    if "3.1-flash-image" in m:
+        return 0.067
+    if "3-pro-image" in m:
+        return 0.134
+    if "2.5-flash-image" in m:
+        return 0.039
+    return _PRECO_POR_IMAGEM_USD
 
 CHAVE_CREDITO_INICIAL = "gemini_credito_inicial_usd"
 CHAVE_CREDITO_INICIAL_BRL = "gemini_credito_inicial_brl"
@@ -52,11 +65,12 @@ def estimar_custo_usd(
     t_in_nao_cache = max(0, int(tokens_entrada or 0) - t_cache)
     t_out_total = max(0, int(tokens_saida or 0)) + max(0, int(tokens_pensamento or 0))
 
+    preco_img = _obter_preco_imagem_usd(modelo)
     custo = (
         (t_in_nao_cache / 1_000_000.0) * preco_in
         + (t_cache / 1_000_000.0) * preco_cache
         + (t_out_total / 1_000_000.0) * preco_out
-        + max(0, int(imagens_geradas or 0)) * _PRECO_POR_IMAGEM_USD
+        + max(0, int(imagens_geradas or 0)) * preco_img
     )
     return round(custo, 6)
 

@@ -44,9 +44,10 @@ MODELOS_TEXTO_ECONOMICOS = [
 ]
 
 MODELOS_IMAGEM_PERSONAGEM = [
-    "gemini-3.1-flash-image-preview",
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3.1-flash-image",
     "gemini-2.5-flash-image",
-    "gemini-2.0-flash-exp-image-generation",
 ]
 
 ESTILOS_IMAGEM_PERSONAGEM = [
